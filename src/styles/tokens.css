@@ -1,0 +1,25 @@
+:root {
+  --bg-canvas: #0b0d12;
+  --bg-surface: #131722;
+  --bg-surface-hover: #181d2b;
+  --bg-surface-active: #1b2234;
+  --bg-pill: rgba(255, 255, 255, 0.05);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-hover: rgba(255, 255, 255, 0.16);
+
+  --text-primary: #f3f5f9;
+  --text-secondary: #9aa3b2;
+  --text-muted: #687285;
+
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  --font-sans: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-mono: "Cascadia Code", "Consolas", monospace;
+
+  --transition-fast: 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --transition-smooth: 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
