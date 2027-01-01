@@ -1,4 +1,5 @@
 import { AchievementsWidget } from "./AchievementsWidget";
+import { AdwidgetHost } from "./AdwidgetHost";
 import { AppsWidget } from "./AppsWidget";
 import { ClockWidget } from "./ClockWidget";
 import { ControllersWidget } from "./ControllersWidget";
@@ -23,6 +24,7 @@ export function WidgetHostRouter({ hash }: WidgetRouteProps) {
   const [pathPart, queryPart = ""] = hash.slice(1).split("?");
   const params = new URLSearchParams(queryPart);
   const workspaceWidgetId = Number(params.get("workspaceWidgetId") ?? "0");
+  const widgetId = Number(params.get("widgetId") ?? "0");
   const workspaceSlug = params.get("workspace") ?? "productivity";
 
   switch (pathPart) {
@@ -53,6 +55,14 @@ export function WidgetHostRouter({ hash }: WidgetRouteProps) {
       return <AchievementsWidget workspaceWidgetId={workspaceWidgetId} />;
     case "widget/controllers":
       return <ControllersWidget workspaceWidgetId={workspaceWidgetId} />;
+    case "widget/adwidget":
+      return (
+        <AdwidgetHost
+          workspaceWidgetId={workspaceWidgetId}
+          widgetId={widgetId}
+          workspaceSlug={workspaceSlug}
+        />
+      );
     default:
       return null;
   }

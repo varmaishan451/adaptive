@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { StatusBar } from "../components/StatusBar";
 import { SettingsPanel } from "../features/settings/SettingsPanel";
+import { WidgetsManagerPanel } from "../features/widgets/WidgetsManagerPanel";
 import { useWorkspaces } from "../features/workspaces/useWorkspaces";
 import { WorkspaceSelector } from "../features/workspaces/WorkspaceSelector";
 
-type ActiveTab = "workspaces" | "settings";
+type ActiveTab = "workspaces" | "widgets" | "settings";
 
 export function App() {
   const [tab, setTab] = useState<ActiveTab>("workspaces");
@@ -17,6 +18,7 @@ export function App() {
     selectWorkspace,
     updateWallpaper,
     refreshStatus,
+    refreshAll,
   } = useWorkspaces();
 
   const activeWorkspace = workspaces.find((w) => w.slug === activeSlug);
@@ -44,6 +46,14 @@ export function App() {
           <button
             type="button"
             className="nav-pill"
+            aria-pressed={tab === "widgets"}
+            onClick={() => setTab("widgets")}
+          >
+            Widgets
+          </button>
+          <button
+            type="button"
+            className="nav-pill"
             aria-pressed={tab === "settings"}
             onClick={() => setTab("settings")}
           >
@@ -63,8 +73,18 @@ export function App() {
             onSelect={(slug) => void selectWorkspace(slug)}
             onUpdateWallpaper={(id, path) => void updateWallpaper(id, path)}
           />
+        ) : tab === "widgets" ? (
+          <WidgetsManagerPanel
+            workspaces={workspaces}
+            activeSlug={activeSlug}
+            onWorkspacesChanged={() => void refreshAll()}
+          />
         ) : (
-          <SettingsPanel onStatusChanged={() => void refreshStatus()} />
+          <SettingsPanel
+            workspaces={workspaces}
+            onStatusChanged={() => void refreshStatus()}
+            onWorkspacesChanged={() => void refreshAll()}
+          />
         )}
       </main>
 

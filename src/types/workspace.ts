@@ -55,3 +55,31 @@ export interface SteamAchievementSummary {
   totalAchievements: number;
   recentGames: SteamAchievementGame[];
 }
+
+export interface WidgetCatalogItem {
+  id: number;
+  manifestId: string;
+  name: string;
+  version: string;
+  isBuiltin: boolean;
+  packagePath: string | null;
+  permissionsJson: string;
+  enabled: boolean;
+  installedAt: string;
+}
+
+export interface WorkspaceWidgetDetail {
+  workspaceWidgetId: number;
+  workspaceId: number;
+  widgetId: number;
+  manifestId: string;
+  name: string;
+  version: string;
+  isBuiltin: boolean;
+  posX: number;
+  posY: number;
+  width: number;
+  height: number;
+  visible: boolean;
+  configJson: string;
+}

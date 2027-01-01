@@ -81,6 +81,22 @@ export function useWorkspaces() {
     }
   }, []);
 
+  const refreshAll = useCallback(async () => {
+    try {
+      setError(null);
+      const [list, active, appStatus] = await Promise.all([
+        getWorkspaces(),
+        getActiveWorkspace(),
+        getAppStatus(),
+      ]);
+      setWorkspaces(list);
+      setActiveSlug(active.slug);
+      setStatus(appStatus);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
   return {
     workspaces,
     activeSlug,
@@ -90,5 +106,6 @@ export function useWorkspaces() {
     selectWorkspace,
     updateWallpaper,
     refreshStatus,
+    refreshAll,
   };
 }

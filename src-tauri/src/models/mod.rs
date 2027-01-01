@@ -63,13 +63,49 @@ pub struct WorkspaceWidget {
 pub struct DesktopWidgetInstance {
     pub workspace_widget_id: i64,
     pub workspace_id: i64,
+    pub widget_id: i64,
     pub manifest_id: String,
     pub name: String,
+    pub is_builtin: bool,
     pub pos_x: i64,
     pub pos_y: i64,
     pub width: i64,
     pub height: i64,
     pub config_json: String,
+}
+
+/// Detailed assignment row for the Widgets Manager UI.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceWidgetDetail {
+    pub workspace_widget_id: i64,
+    pub workspace_id: i64,
+    pub widget_id: i64,
+    pub manifest_id: String,
+    pub name: String,
+    pub version: String,
+    pub is_builtin: bool,
+    pub pos_x: i64,
+    pub pos_y: i64,
+    pub width: i64,
+    pub height: i64,
+    pub visible: bool,
+    pub config_json: String,
+}
+
+/// Manifest schema inside a `.adwidget` archive (`manifest.json`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdwidgetManifest {
+    pub id: String,
+    pub name: String,
+    pub version: String,
+    pub author: Option<String>,
+    pub description: Option<String>,
+    pub entry: String,
+    pub default_width: Option<i64>,
+    pub default_height: Option<i64>,
+    pub permissions: Option<Vec<String>>,
 }
 
 /// Key-value application setting.

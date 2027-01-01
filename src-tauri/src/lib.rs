@@ -99,6 +99,19 @@ pub fn run() {
             commands::scan_steam_games,
             commands::get_connected_controllers,
             commands::fetch_steam_achievements,
+            commands::create_workspace,
+            commands::update_workspace,
+            commands::delete_workspace,
+            commands::get_widgets_catalog,
+            commands::get_workspace_widgets,
+            commands::add_widget_to_workspace,
+            commands::remove_widget_from_workspace,
+            commands::toggle_widget_visibility,
+            commands::reset_workspace_layout,
+            commands::install_adwidget_package,
+            commands::uninstall_adwidget_package,
+            commands::read_adwidget_asset,
+            commands::get_adwidget_entry,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Adaptive");

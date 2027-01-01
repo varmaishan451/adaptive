@@ -4,7 +4,9 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
-use crate::models::{DesktopWidgetInstance, Setting, Workspace, WorkspaceView};
+use crate::models::{
+    DesktopWidgetInstance, Setting, Widget, Workspace, WorkspaceView, WorkspaceWidgetDetail,
+};
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -12,6 +14,10 @@ pub enum DbError {
     Sqlite(#[from] rusqlite::Error),
     #[error("Workspace not found: {0}")]
     WorkspaceNotFound(String),
+    #[error("Widget not found: {0}")]
+    WidgetNotFound(String),
+    #[error("{0}")]
+    Validation(String),
 }
 
 struct DefaultWorkspaceSeed {
@@ -462,7 +468,7 @@ pub fn get_enabled_workspace_widgets(
     workspace_slug: &str,
 ) -> Result<Vec<DesktopWidgetInstance>, DbError> {
     let mut stmt = conn.prepare(
-        "SELECT ww.id, ww.workspace_id, w.manifest_id, w.name, ww.pos_x, ww.pos_y, ww.width, ww.height, ww.config_json
+        "SELECT ww.id, ww.workspace_id, ww.widget_id, w.manifest_id, w.name, w.is_builtin, ww.pos_x, ww.pos_y, ww.width, ww.height, ww.config_json
          FROM workspace_widgets ww
          INNER JOIN workspaces ws ON ws.id = ww.workspace_id
          INNER JOIN widgets w ON w.id = ww.widget_id
@@ -474,13 +480,15 @@ pub fn get_enabled_workspace_widgets(
         Ok(DesktopWidgetInstance {
             workspace_widget_id: row.get(0)?,
             workspace_id: row.get(1)?,
-            manifest_id: row.get(2)?,
-            name: row.get(3)?,
-            pos_x: row.get(4)?,
-            pos_y: row.get(5)?,
-            width: row.get(6)?,
-            height: row.get(7)?,
-            config_json: row.get(8)?,
+            widget_id: row.get(2)?,
+            manifest_id: row.get(3)?,
+            name: row.get(4)?,
+            is_builtin: row.get::<_, i64>(5)? != 0,
+            pos_x: row.get(6)?,
+            pos_y: row.get(7)?,
+            width: row.get(8)?,
+            height: row.get(9)?,
+            config_json: row.get(10)?,
         })
     })?;
 
@@ -548,4 +556,470 @@ fn default_widget_config(workspace_slug: &str, manifest_id: &str) -> &'static st
         (_, "adaptive.builtin.achievements") => r#"{"apiKey":"","steamId":""}"#,
         _ => "{}",
     }
+}
+
+fn slugify(name: &str) -> String {
+    let mut slug = String::new();
+    let mut prev_dash = false;
+    for ch in name.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !slug.is_empty() {
+            slug.push('-');
+            prev_dash = true;
+        }
+    }
+    let trimmed = slug.trim_end_matches('-').to_string();
+    if trimmed.is_empty() {
+        "workspace".to_string()
+    } else {
+        trimmed
+    }
+}
+
+fn generate_unique_slug(conn: &Connection, name: &str) -> Result<String, DbError> {
+    let base = slugify(name);
+    let mut candidate = base.clone();
+    let mut suffix = 2usize;
+
+    loop {
+        let exists: i64 = conn.query_row(
+            "SELECT COUNT(*) FROM workspaces WHERE slug = ?1",
+            params![candidate],
+            |row| row.get(0),
+        )?;
+        if exists == 0 {
+            return Ok(candidate);
+        }
+        candidate = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+}
+
+pub fn get_workspace_by_id(conn: &Connection, id: i64) -> Result<Workspace, DbError> {
+    conn.query_row(
+        "SELECT id, name, slug, icon, wallpaper_path, accent_color, is_default, sort_order, created_at, updated_at
+         FROM workspaces WHERE id = ?1",
+        params![id],
+        |row| {
+            Ok(Workspace {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                slug: row.get(2)?,
+                icon: row.get(3)?,
+                wallpaper_path: row.get(4)?,
+                accent_color: row.get(5)?,
+                is_default: row.get::<_, i64>(6)? != 0,
+                sort_order: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| DbError::WorkspaceNotFound(id.to_string()))
+}
+
+pub fn create_workspace(
+    conn: &Connection,
+    name: &str,
+    icon: &str,
+    accent_color: &str,
+    wallpaper_path: Option<String>,
+) -> Result<WorkspaceView, DbError> {
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err(DbError::Validation("Workspace name cannot be empty.".to_string()));
+    }
+
+    let slug = generate_unique_slug(conn, trimmed_name)?;
+    let max_order: i64 = conn
+        .query_row(
+            "SELECT COALESCE(MAX(sort_order), 0) FROM workspaces",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap_or(0);
+    let now = Utc::now().to_rfc3339();
+
+    conn.execute(
+        "INSERT INTO workspaces (name, slug, icon, wallpaper_path, accent_color, is_default, sort_order, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6, ?7, ?7)",
+        params![
+            trimmed_name,
+            slug,
+            icon.trim(),
+            wallpaper_path,
+            accent_color.trim(),
+            max_order + 1,
+            now
+        ],
+    )?;
+
+    let id = conn.last_insert_rowid();
+    let workspace = get_workspace_by_id(conn, id)?;
+    Ok(WorkspaceView {
+        description: workspace_description(&workspace.slug).to_string(),
+        workspace,
+        planned_widgets: vec![],
+        widget_count: 0,
+    })
+}
+
+pub fn update_workspace(
+    conn: &Connection,
+    id: i64,
+    name: &str,
+    icon: &str,
+    accent_color: &str,
+    wallpaper_path: Option<String>,
+) -> Result<(Workspace, bool), DbError> {
+    let existing = get_workspace_by_id(conn, id)?;
+    let trimmed_name = name.trim();
+    if trimmed_name.is_empty() {
+        return Err(DbError::Validation("Workspace name cannot be empty.".to_string()));
+    }
+
+    let wallpaper_changed = existing.wallpaper_path != wallpaper_path;
+    let now = Utc::now().to_rfc3339();
+
+    conn.execute(
+        "UPDATE workspaces
+         SET name = ?1, icon = ?2, accent_color = ?3, wallpaper_path = ?4, updated_at = ?5
+         WHERE id = ?6",
+        params![
+            trimmed_name,
+            icon.trim(),
+            accent_color.trim(),
+            wallpaper_path,
+            now,
+            id
+        ],
+    )?;
+
+    Ok((get_workspace_by_id(conn, id)?, wallpaper_changed))
+}
+
+/// Deletes a workspace; returns `Some(new_active_slug)` if the active workspace had to switch.
+pub fn delete_workspace(conn: &Connection, id: i64) -> Result<Option<String>, DbError> {
+    let count: i64 =
+        conn.query_row("SELECT COUNT(*) FROM workspaces", [], |row| row.get(0))?;
+    if count <= 1 {
+        return Err(DbError::Validation(
+            "Cannot delete the only remaining workspace.".to_string(),
+        ));
+    }
+
+    let target = get_workspace_by_id(conn, id)?;
+    let active_slug = get_active_workspace_slug(conn)?;
+    let mut switched_to: Option<String> = None;
+
+    if target.slug == active_slug {
+        let fallback_slug: String = conn.query_row(
+            "SELECT slug FROM workspaces WHERE id != ?1 ORDER BY sort_order ASC, id ASC LIMIT 1",
+            params![id],
+            |row| row.get(0),
+        )?;
+        set_active_workspace_slug(conn, &fallback_slug)?;
+        switched_to = Some(fallback_slug);
+    }
+
+    conn.execute("DELETE FROM workspaces WHERE id = ?1", params![id])?;
+    Ok(switched_to)
+}
+
+pub fn get_widgets_catalog(conn: &Connection) -> Result<Vec<Widget>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT id, manifest_id, name, version, is_builtin, package_path, permissions_json, enabled, installed_at
+         FROM widgets
+         ORDER BY is_builtin DESC, name ASC",
+    )?;
+
+    let rows = stmt.query_map([], |row| {
+        Ok(Widget {
+            id: row.get(0)?,
+            manifest_id: row.get(1)?,
+            name: row.get(2)?,
+            version: row.get(3)?,
+            is_builtin: row.get::<_, i64>(4)? != 0,
+            package_path: row.get(5)?,
+            permissions_json: row.get(6)?,
+            enabled: row.get::<_, i64>(7)? != 0,
+            installed_at: row.get(8)?,
+        })
+    })?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn get_widget_by_id(conn: &Connection, widget_id: i64) -> Result<Widget, DbError> {
+    conn.query_row(
+        "SELECT id, manifest_id, name, version, is_builtin, package_path, permissions_json, enabled, installed_at
+         FROM widgets WHERE id = ?1",
+        params![widget_id],
+        |row| {
+            Ok(Widget {
+                id: row.get(0)?,
+                manifest_id: row.get(1)?,
+                name: row.get(2)?,
+                version: row.get(3)?,
+                is_builtin: row.get::<_, i64>(4)? != 0,
+                package_path: row.get(5)?,
+                permissions_json: row.get(6)?,
+                enabled: row.get::<_, i64>(7)? != 0,
+                installed_at: row.get(8)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| DbError::WidgetNotFound(widget_id.to_string()))
+}
+
+pub fn get_workspace_widgets_detail(
+    conn: &Connection,
+    workspace_id: i64,
+) -> Result<Vec<WorkspaceWidgetDetail>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT ww.id, ww.workspace_id, ww.widget_id, w.manifest_id, w.name, w.version, w.is_builtin,
+                ww.pos_x, ww.pos_y, ww.width, ww.height, ww.visible, ww.config_json
+         FROM workspace_widgets ww
+         INNER JOIN widgets w ON w.id = ww.widget_id
+         WHERE ww.workspace_id = ?1
+         ORDER BY ww.id ASC",
+    )?;
+
+    let rows = stmt.query_map(params![workspace_id], |row| {
+        Ok(WorkspaceWidgetDetail {
+            workspace_widget_id: row.get(0)?,
+            workspace_id: row.get(1)?,
+            widget_id: row.get(2)?,
+            manifest_id: row.get(3)?,
+            name: row.get(4)?,
+            version: row.get(5)?,
+            is_builtin: row.get::<_, i64>(6)? != 0,
+            pos_x: row.get(7)?,
+            pos_y: row.get(8)?,
+            width: row.get(9)?,
+            height: row.get(10)?,
+            visible: row.get::<_, i64>(11)? != 0,
+            config_json: row.get(12)?,
+        })
+    })?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn add_widget_to_workspace(
+    conn: &Connection,
+    workspace_id: i64,
+    widget_id: i64,
+    default_width: Option<i64>,
+    default_height: Option<i64>,
+) -> Result<(WorkspaceWidgetDetail, DesktopWidgetInstance, String), DbError> {
+    let ws = get_workspace_by_id(conn, workspace_id)?;
+    let widget = get_widget_by_id(conn, widget_id)?;
+
+    let already_assigned: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM workspace_widgets WHERE workspace_id = ?1 AND widget_id = ?2",
+        params![workspace_id, widget_id],
+        |row| row.get(0),
+    )?;
+    if already_assigned > 0 {
+        return Err(DbError::Validation(format!(
+            "'{}' is already added to '{}'.",
+            widget.name, ws.name
+        )));
+    }
+
+    let existing_count: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM workspace_widgets WHERE workspace_id = ?1",
+        params![workspace_id],
+        |row| row.get(0),
+    )?;
+
+    let col = existing_count % 2;
+    let row = existing_count / 2;
+    let pos_x = 112 + col * 356;
+    let pos_y = 36 + row * 252;
+    let width = default_width.unwrap_or(332).clamp(200, 700);
+    let height = default_height.unwrap_or(228).clamp(120, 600);
+    let cfg = default_widget_config(&ws.slug, &widget.manifest_id);
+
+    conn.execute(
+        "INSERT INTO workspace_widgets (workspace_id, widget_id, pos_x, pos_y, width, height, visible, config_json)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)",
+        params![workspace_id, widget_id, pos_x, pos_y, width, height, cfg],
+    )?;
+    let ww_id = conn.last_insert_rowid();
+
+    let detail = WorkspaceWidgetDetail {
+        workspace_widget_id: ww_id,
+        workspace_id,
+        widget_id,
+        manifest_id: widget.manifest_id.clone(),
+        name: widget.name.clone(),
+        version: widget.version,
+        is_builtin: widget.is_builtin,
+        pos_x,
+        pos_y,
+        width,
+        height,
+        visible: true,
+        config_json: cfg.to_string(),
+    };
+
+    let instance = DesktopWidgetInstance {
+        workspace_widget_id: ww_id,
+        workspace_id,
+        widget_id,
+        manifest_id: widget.manifest_id,
+        name: widget.name,
+        is_builtin: widget.is_builtin,
+        pos_x,
+        pos_y,
+        width,
+        height,
+        config_json: cfg.to_string(),
+    };
+
+    Ok((detail, instance, ws.slug))
+}
+
+pub fn remove_widget_from_workspace(
+    conn: &Connection,
+    workspace_widget_id: i64,
+) -> Result<(), DbError> {
+    conn.execute(
+        "DELETE FROM workspace_widgets WHERE id = ?1",
+        params![workspace_widget_id],
+    )?;
+    Ok(())
+}
+
+pub fn toggle_widget_visibility(
+    conn: &Connection,
+    workspace_widget_id: i64,
+    visible: bool,
+) -> Result<(DesktopWidgetInstance, String), DbError> {
+    let vis_int: i64 = if visible { 1 } else { 0 };
+    conn.execute(
+        "UPDATE workspace_widgets SET visible = ?1 WHERE id = ?2",
+        params![vis_int, workspace_widget_id],
+    )?;
+
+    conn.query_row(
+        "SELECT ww.id, ww.workspace_id, ww.widget_id, w.manifest_id, w.name, w.is_builtin,
+                ww.pos_x, ww.pos_y, ww.width, ww.height, ww.config_json, ws.slug
+         FROM workspace_widgets ww
+         INNER JOIN widgets w ON w.id = ww.widget_id
+         INNER JOIN workspaces ws ON ws.id = ww.workspace_id
+         WHERE ww.id = ?1",
+        params![workspace_widget_id],
+        |row| {
+            Ok((
+                DesktopWidgetInstance {
+                    workspace_widget_id: row.get(0)?,
+                    workspace_id: row.get(1)?,
+                    widget_id: row.get(2)?,
+                    manifest_id: row.get(3)?,
+                    name: row.get(4)?,
+                    is_builtin: row.get::<_, i64>(5)? != 0,
+                    pos_x: row.get(6)?,
+                    pos_y: row.get(7)?,
+                    width: row.get(8)?,
+                    height: row.get(9)?,
+                    config_json: row.get(10)?,
+                },
+                row.get::<_, String>(11)?,
+            ))
+        },
+    )
+    .optional()?
+    .ok_or_else(|| DbError::WidgetNotFound(workspace_widget_id.to_string()))
+}
+
+pub type WidgetPositionUpdate = (i64, i64, i64);
+
+pub fn reset_workspace_layout(
+    conn: &Connection,
+    workspace_id: i64,
+) -> Result<(String, Vec<WidgetPositionUpdate>), DbError> {
+    let ws = get_workspace_by_id(conn, workspace_id)?;
+    let mut stmt = conn.prepare(
+        "SELECT id FROM workspace_widgets WHERE workspace_id = ?1 ORDER BY id ASC",
+    )?;
+    let ids = stmt
+        .query_map(params![workspace_id], |r| r.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let mut positions = Vec::with_capacity(ids.len());
+    for (idx, ww_id) in ids.into_iter().enumerate() {
+        let col = (idx as i64) % 2;
+        let row = (idx as i64) / 2;
+        let pos_x = 112 + col * 356;
+        let pos_y = 36 + row * 252;
+        conn.execute(
+            "UPDATE workspace_widgets SET pos_x = ?1, pos_y = ?2 WHERE id = ?3",
+            params![pos_x, pos_y, ww_id],
+        )?;
+        positions.push((ww_id, pos_x, pos_y));
+    }
+
+    Ok((ws.slug, positions))
+}
+
+pub fn upsert_adwidget(
+    conn: &Connection,
+    manifest_id: &str,
+    name: &str,
+    version: &str,
+    package_path: &str,
+    permissions_json: &str,
+) -> Result<Widget, DbError> {
+    let now = Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO widgets (manifest_id, name, version, is_builtin, package_path, permissions_json, enabled, installed_at)
+         VALUES (?1, ?2, ?3, 0, ?4, ?5, 1, ?6)
+         ON CONFLICT(manifest_id) DO UPDATE SET
+            name = excluded.name,
+            version = excluded.version,
+            package_path = excluded.package_path,
+            permissions_json = excluded.permissions_json,
+            enabled = 1",
+        params![manifest_id, name, version, package_path, permissions_json, now],
+    )?;
+
+    let widget_id: i64 = conn.query_row(
+        "SELECT id FROM widgets WHERE manifest_id = ?1",
+        params![manifest_id],
+        |row| row.get(0),
+    )?;
+    get_widget_by_id(conn, widget_id)
+}
+
+pub fn delete_adwidget(
+    conn: &Connection,
+    widget_id: i64,
+) -> Result<(Option<String>, Vec<i64>), DbError> {
+    let widget = get_widget_by_id(conn, widget_id)?;
+    if widget.is_builtin {
+        return Err(DbError::Validation(
+            "Built-in widgets cannot be uninstalled.".to_string(),
+        ));
+    }
+
+    let mut stmt =
+        conn.prepare("SELECT id FROM workspace_widgets WHERE widget_id = ?1")?;
+    let affected_ww_ids = stmt
+        .query_map(params![widget_id], |r| r.get::<_, i64>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    conn.execute(
+        "DELETE FROM workspace_widgets WHERE widget_id = ?1",
+        params![widget_id],
+    )?;
+    conn.execute("DELETE FROM widgets WHERE id = ?1", params![widget_id])?;
+
+    Ok((widget.package_path, affected_ww_ids))
 }

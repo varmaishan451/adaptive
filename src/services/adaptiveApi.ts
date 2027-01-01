@@ -5,8 +5,10 @@ import type {
   Setting,
   SteamAchievementSummary,
   SteamGame,
+  WidgetCatalogItem,
   Workspace,
   WorkspaceView,
+  WorkspaceWidgetDetail,
 } from "../types/workspace";
 
 export async function getWorkspaces(): Promise<WorkspaceView[]> {
@@ -101,4 +103,72 @@ export async function showMainWindow(): Promise<void> {
 
 export async function getAppStatus(): Promise<AppStatus> {
   return invoke<AppStatus>("get_app_status");
+}
+
+export async function createWorkspace(params: {
+  name: string;
+  icon: string;
+  accentColor: string;
+  wallpaperPath: string | null;
+}): Promise<WorkspaceView> {
+  return invoke<WorkspaceView>("create_workspace", params);
+}
+
+export async function updateWorkspace(params: {
+  id: number;
+  name: string;
+  icon: string;
+  accentColor: string;
+  wallpaperPath: string | null;
+}): Promise<Workspace> {
+  return invoke<Workspace>("update_workspace", params);
+}
+
+export async function deleteWorkspace(id: number): Promise<string | null> {
+  return invoke<string | null>("delete_workspace", { id });
+}
+
+export async function getWidgetsCatalog(): Promise<WidgetCatalogItem[]> {
+  return invoke<WidgetCatalogItem[]>("get_widgets_catalog");
+}
+
+export async function getWorkspaceWidgets(workspaceId: number): Promise<WorkspaceWidgetDetail[]> {
+  return invoke<WorkspaceWidgetDetail[]>("get_workspace_widgets", { workspaceId });
+}
+
+export async function addWidgetToWorkspace(
+  workspaceId: number,
+  widgetId: number,
+): Promise<WorkspaceWidgetDetail> {
+  return invoke<WorkspaceWidgetDetail>("add_widget_to_workspace", {
+    workspaceId,
+    widgetId,
+  });
+}
+
+export async function removeWidgetFromWorkspace(workspaceWidgetId: number): Promise<void> {
+  return invoke<void>("remove_widget_from_workspace", { workspaceWidgetId });
+}
+
+export async function toggleWidgetVisibility(
+  workspaceWidgetId: number,
+  visible: boolean,
+): Promise<void> {
+  return invoke<void>("toggle_widget_visibility", { workspaceWidgetId, visible });
+}
+
+export async function resetWorkspaceLayout(workspaceId: number): Promise<void> {
+  return invoke<void>("reset_workspace_layout", { workspaceId });
+}
+
+export async function installAdwidgetPackage(packagePath: string): Promise<WidgetCatalogItem> {
+  return invoke<WidgetCatalogItem>("install_adwidget_package", { packagePath });
+}
+
+export async function uninstallAdwidgetPackage(widgetId: number): Promise<void> {
+  return invoke<void>("uninstall_adwidget_package", { widgetId });
+}
+
+export async function getAdwidgetEntry(widgetId: number): Promise<string> {
+  return invoke<string>("get_adwidget_entry", { widgetId });
 }
