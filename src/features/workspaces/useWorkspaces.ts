@@ -4,6 +4,7 @@ import {
   getAppStatus,
   getWorkspaces,
   setActiveWorkspace,
+  setWorkspaceWallpaper,
 } from "../../services/adaptiveApi";
 import type { AppStatus, WorkspaceView } from "../../types/workspace";
 
@@ -45,11 +46,38 @@ export function useWorkspaces() {
       setError(null);
       const updated = await setActiveWorkspace(slug);
       setActiveSlug(updated.slug);
-      setStatus((prev) =>
-        prev ? { ...prev, activeWorkspaceSlug: updated.slug } : prev,
-      );
+      const appStatus = await getAppStatus();
+      setStatus(appStatus);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const updateWallpaper = useCallback(
+    async (workspaceId: number, wallpaperPath: string | null) => {
+      try {
+        setError(null);
+        const updated = await setWorkspaceWallpaper(workspaceId, wallpaperPath);
+        setWorkspaces((prev) =>
+          prev.map((ws) =>
+            ws.id === updated.id
+              ? { ...ws, wallpaperPath: updated.wallpaperPath, updatedAt: updated.updatedAt }
+              : ws,
+          ),
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [],
+  );
+
+  const refreshStatus = useCallback(async () => {
+    try {
+      const appStatus = await getAppStatus();
+      setStatus(appStatus);
+    } catch {
+      // Ignore transient status refresh errors
     }
   }, []);
 
@@ -60,5 +88,7 @@ export function useWorkspaces() {
     loading,
     error,
     selectWorkspace,
+    updateWallpaper,
+    refreshStatus,
   };
 }

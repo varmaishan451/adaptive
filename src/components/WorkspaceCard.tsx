@@ -1,4 +1,5 @@
-import type { CSSProperties } from "react";
+import type { CSSProperties, MouseEvent } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import type { WorkspaceView } from "../types/workspace";
 
 interface WorkspaceCardProps {
@@ -6,6 +7,7 @@ interface WorkspaceCardProps {
   isActive: boolean;
   isFocused: boolean;
   onSelect: (slug: string) => void;
+  onUpdateWallpaper: (workspaceId: number, path: string | null) => void;
   onFocusIndex: () => void;
 }
 
@@ -56,20 +58,55 @@ export function WorkspaceCard({
   isActive,
   isFocused,
   onSelect,
+  onUpdateWallpaper,
   onFocusIndex,
 }: WorkspaceCardProps) {
   const style = {
     "--card-accent": workspace.accentColor,
   } as CSSProperties;
 
+  const wallpaperName = workspace.wallpaperPath
+    ? workspace.wallpaperPath.split(/[\\/]/).pop() ?? workspace.wallpaperPath
+    : null;
+
+  const handlePickWallpaper = async (e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    const selected = await open({
+      multiple: false,
+      title: `Choose wallpaper for ${workspace.name}`,
+      filters: [
+        {
+          name: "Images",
+          extensions: ["jpg", "jpeg", "png", "bmp"],
+        },
+      ],
+    });
+
+    if (typeof selected === "string" && selected.length > 0) {
+      onUpdateWallpaper(workspace.id, selected);
+    }
+  };
+
+  const handleClearWallpaper = (e: MouseEvent<HTMLButtonElement>) => {
+    e.stopPropagation();
+    onUpdateWallpaper(workspace.id, null);
+  };
+
   return (
-    <button
-      type="button"
+    <div
+      role="button"
+      tabIndex={0}
       className={`workspace-card${isActive ? " is-active" : ""}`}
       style={style}
       aria-pressed={isActive}
       data-focused={isFocused ? "true" : "false"}
       onClick={() => onSelect(workspace.slug)}
+      onKeyDown={(e) => {
+        if (e.key === " " || e.key === "Enter") {
+          e.preventDefault();
+          onSelect(workspace.slug);
+        }
+      }}
       onFocus={onFocusIndex}
     >
       <div className="card-top">
@@ -87,6 +124,30 @@ export function WorkspaceCard({
       <h3 className="card-title">{workspace.name}</h3>
       <p className="card-description">{workspace.description}</p>
 
+      <div className="wallpaper-row">
+        <span className="wallpaper-status" title={workspace.wallpaperPath ?? undefined}>
+          {wallpaperName ? `Wallpaper: ${wallpaperName}` : "No wallpaper set"}
+        </span>
+        <div className="wallpaper-actions">
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={(e) => void handlePickWallpaper(e)}
+          >
+            Set Wallpaper
+          </button>
+          {workspace.wallpaperPath && (
+            <button
+              type="button"
+              className="mini-btn mini-btn-ghost"
+              onClick={handleClearWallpaper}
+            >
+              Clear
+            </button>
+          )}
+        </div>
+      </div>
+
       <div className="card-widgets">
         <span className="widgets-label">{workspace.widgetCount} Planned Widgets</span>
         <div className="widget-chips">
@@ -97,6 +158,6 @@ export function WorkspaceCard({
           ))}
         </div>
       </div>
-    </button>
+    </div>
   );
 }

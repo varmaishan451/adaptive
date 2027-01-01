@@ -25,6 +25,7 @@ export interface Setting {
 export interface AppStatus {
   appVersion: string;
   activeWorkspaceSlug: string;
+  activeWidgetCount: number;
   dbPath: string;
   platform: string;
 }

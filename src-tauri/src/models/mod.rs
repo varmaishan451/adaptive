@@ -57,6 +57,21 @@ pub struct WorkspaceWidget {
     pub config_json: String,
 }
 
+/// Resolved desktop widget instance ready to spawn as a Tauri window.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DesktopWidgetInstance {
+    pub workspace_widget_id: i64,
+    pub workspace_id: i64,
+    pub manifest_id: String,
+    pub name: String,
+    pub pos_x: i64,
+    pub pos_y: i64,
+    pub width: i64,
+    pub height: i64,
+    pub config_json: String,
+}
+
 /// Key-value application setting.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -71,6 +86,7 @@ pub struct Setting {
 pub struct AppStatus {
     pub app_version: String,
     pub active_workspace_slug: String,
+    pub active_widget_count: usize,
     pub db_path: String,
     pub platform: String,
 }

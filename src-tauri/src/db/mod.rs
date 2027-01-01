@@ -4,7 +4,7 @@ use chrono::Utc;
 use rusqlite::{params, Connection, OptionalExtension};
 use thiserror::Error;
 
-use crate::models::{Setting, Workspace, WorkspaceView};
+use crate::models::{DesktopWidgetInstance, Setting, Workspace, WorkspaceView};
 
 #[derive(Debug, Error)]
 pub enum DbError {
@@ -166,10 +166,16 @@ fn seed_defaults(conn: &Connection) -> Result<(), DbError> {
             let workspace_id = conn.last_insert_rowid();
 
             for (idx, (manifest_id, widget_name)) in ws.widgets.iter().enumerate() {
+                let enabled_flag: i64 =
+                    if *manifest_id == "adaptive.builtin.time" || *manifest_id == "adaptive.builtin.greetings" {
+                        1
+                    } else {
+                        0
+                    };
                 conn.execute(
                     "INSERT OR IGNORE INTO widgets (manifest_id, name, version, is_builtin, package_path, permissions_json, enabled, installed_at)
-                     VALUES (?1, ?2, '0.1.0', 1, NULL, '[]', 1, ?3)",
-                    params![manifest_id, widget_name, now],
+                     VALUES (?1, ?2, '0.1.0', 1, NULL, '[]', ?3, ?4)",
+                    params![manifest_id, widget_name, enabled_flag, now],
                 )?;
 
                 let widget_id: i64 = conn.query_row(
@@ -193,6 +199,15 @@ fn seed_defaults(conn: &Connection) -> Result<(), DbError> {
     }
 
     conn.execute(
+        "UPDATE widgets SET enabled = CASE
+            WHEN manifest_id IN ('adaptive.builtin.time', 'adaptive.builtin.greetings') THEN 1
+            ELSE 0
+         END
+         WHERE is_builtin = 1",
+        [],
+    )?;
+
+    conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('active_workspace', 'productivity')",
         [],
     )?;
@@ -202,6 +217,18 @@ fn seed_defaults(conn: &Connection) -> Result<(), DbError> {
     )?;
     conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('show_desktop_switcher', 'true')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('show_desktop_widgets', 'true')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('launcher_x', '28')",
+        [],
+    )?;
+    conn.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES ('launcher_y', '28')",
         [],
     )?;
 
@@ -235,7 +262,7 @@ pub fn list_workspaces(conn: &Connection) -> Result<Vec<WorkspaceView>, DbError>
         "SELECT w.name
          FROM workspace_widgets ww
          INNER JOIN widgets w ON w.id = ww.widget_id
-         WHERE ww.workspace_id = ?1 AND ww.visible = 1 AND w.enabled = 1
+         WHERE ww.workspace_id = ?1 AND ww.visible = 1
          ORDER BY ww.id ASC",
     )?;
 
@@ -326,4 +353,95 @@ pub fn upsert_setting(conn: &Connection, key: &str, value: &str) -> Result<Setti
         key: key.to_string(),
         value: value.to_string(),
     })
+}
+
+pub fn get_setting_value(conn: &Connection, key: &str, default: &str) -> Result<String, DbError> {
+    let val: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = ?1",
+            params![key],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(val.unwrap_or_else(|| default.to_string()))
+}
+
+pub fn set_workspace_wallpaper(
+    conn: &Connection,
+    workspace_id: i64,
+    wallpaper_path: Option<String>,
+) -> Result<Workspace, DbError> {
+    let now = Utc::now().to_rfc3339();
+    let updated = conn.execute(
+        "UPDATE workspaces SET wallpaper_path = ?1, updated_at = ?2 WHERE id = ?3",
+        params![wallpaper_path, now, workspace_id],
+    )?;
+    if updated == 0 {
+        return Err(DbError::WorkspaceNotFound(workspace_id.to_string()));
+    }
+
+    conn.query_row(
+        "SELECT id, name, slug, icon, wallpaper_path, accent_color, is_default, sort_order, created_at, updated_at
+         FROM workspaces WHERE id = ?1",
+        params![workspace_id],
+        |row| {
+            Ok(Workspace {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                slug: row.get(2)?,
+                icon: row.get(3)?,
+                wallpaper_path: row.get(4)?,
+                accent_color: row.get(5)?,
+                is_default: row.get::<_, i64>(6)? != 0,
+                sort_order: row.get(7)?,
+                created_at: row.get(8)?,
+                updated_at: row.get(9)?,
+            })
+        },
+    )
+    .optional()?
+    .ok_or_else(|| DbError::WorkspaceNotFound(workspace_id.to_string()))
+}
+
+pub fn get_enabled_workspace_widgets(
+    conn: &Connection,
+    workspace_slug: &str,
+) -> Result<Vec<DesktopWidgetInstance>, DbError> {
+    let mut stmt = conn.prepare(
+        "SELECT ww.id, ww.workspace_id, w.manifest_id, w.name, ww.pos_x, ww.pos_y, ww.width, ww.height, ww.config_json
+         FROM workspace_widgets ww
+         INNER JOIN workspaces ws ON ws.id = ww.workspace_id
+         INNER JOIN widgets w ON w.id = ww.widget_id
+         WHERE ws.slug = ?1 AND ww.visible = 1 AND w.enabled = 1
+         ORDER BY ww.id ASC",
+    )?;
+
+    let rows = stmt.query_map(params![workspace_slug], |row| {
+        Ok(DesktopWidgetInstance {
+            workspace_widget_id: row.get(0)?,
+            workspace_id: row.get(1)?,
+            manifest_id: row.get(2)?,
+            name: row.get(3)?,
+            pos_x: row.get(4)?,
+            pos_y: row.get(5)?,
+            width: row.get(6)?,
+            height: row.get(7)?,
+            config_json: row.get(8)?,
+        })
+    })?;
+
+    Ok(rows.collect::<Result<Vec<_>, _>>()?)
+}
+
+pub fn update_widget_position(
+    conn: &Connection,
+    workspace_widget_id: i64,
+    pos_x: i64,
+    pos_y: i64,
+) -> Result<(), DbError> {
+    conn.execute(
+        "UPDATE workspace_widgets SET pos_x = ?1, pos_y = ?2 WHERE id = ?3",
+        params![pos_x, pos_y, workspace_widget_id],
+    )?;
+    Ok(())
 }

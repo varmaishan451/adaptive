@@ -8,7 +8,16 @@ type ActiveTab = "workspaces" | "settings";
 
 export function App() {
   const [tab, setTab] = useState<ActiveTab>("workspaces");
-  const { workspaces, activeSlug, status, loading, error, selectWorkspace } = useWorkspaces();
+  const {
+    workspaces,
+    activeSlug,
+    status,
+    loading,
+    error,
+    selectWorkspace,
+    updateWallpaper,
+    refreshStatus,
+  } = useWorkspaces();
 
   const activeWorkspace = workspaces.find((w) => w.slug === activeSlug);
 
@@ -52,9 +61,10 @@ export function App() {
             activeSlug={activeSlug}
             loading={loading}
             onSelect={(slug) => void selectWorkspace(slug)}
+            onUpdateWallpaper={(id, path) => void updateWallpaper(id, path)}
           />
         ) : (
-          <SettingsPanel />
+          <SettingsPanel onStatusChanged={() => void refreshStatus()} />
         )}
       </main>
 

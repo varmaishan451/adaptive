@@ -8,6 +8,8 @@ use std::sync::Mutex;
 use rusqlite::Connection;
 use tauri::Manager;
 
+use crate::platform::{window_host, windows_platform};
+
 pub struct AppState {
     pub db: Mutex<Connection>,
     pub db_path: String,
@@ -17,6 +19,7 @@ pub struct AppState {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -25,10 +28,56 @@ pub fn run() {
             let db_file = app_data_dir.join("adaptive.db");
             let conn = db::init_database(&db_file).expect("failed to initialize SQLite database");
 
+            // Sync persisted autostart setting with real Windows HKCU Run registry state
+            if let Ok(reg_autostart) = windows_platform::get_windows_autostart_enabled() {
+                let _ = db::upsert_setting(
+                    &conn,
+                    "autostart_on_login",
+                    if reg_autostart { "true" } else { "false" },
+                );
+            }
+
+            let active_slug = db::get_active_workspace_slug(&conn)
+                .unwrap_or_else(|_| "productivity".to_string());
+            let active_ws = db::get_workspace_by_slug(&conn, &active_slug).ok();
+            let active_widgets =
+                db::get_enabled_workspace_widgets(&conn, &active_slug).unwrap_or_default();
+            let show_widgets =
+                db::get_setting_value(&conn, "show_desktop_widgets", "true").unwrap_or_default()
+                    == "true";
+            let show_launcher =
+                db::get_setting_value(&conn, "show_desktop_switcher", "true").unwrap_or_default()
+                    == "true";
+            let launcher_x = db::get_setting_value(&conn, "launcher_x", "28")
+                .unwrap_or_default()
+                .parse::<i32>()
+                .unwrap_or(28);
+            let launcher_y = db::get_setting_value(&conn, "launcher_y", "28")
+                .unwrap_or_default()
+                .parse::<i32>()
+                .unwrap_or(28);
+
             app.manage(AppState {
                 db: Mutex::new(conn),
                 db_path: db_file.to_string_lossy().to_string(),
             });
+
+            if let Some(ws) = active_ws {
+                let _ = windows_platform::apply_workspace_wallpaper(&ws);
+            }
+            let app_handle = app.handle();
+            let _ = window_host::ensure_launcher_window(
+                app_handle,
+                show_launcher,
+                launcher_x,
+                launcher_y,
+            );
+            let _ = window_host::sync_workspace_widgets(
+                app_handle,
+                &active_slug,
+                &active_widgets,
+                show_widgets,
+            );
 
             Ok(())
         })
@@ -36,8 +85,13 @@ pub fn run() {
             commands::get_workspaces,
             commands::get_active_workspace,
             commands::set_active_workspace,
+            commands::set_workspace_wallpaper,
             commands::get_settings,
+            commands::get_autostart_enabled,
             commands::update_setting,
+            commands::update_widget_position,
+            commands::update_launcher_position,
+            commands::show_main_window,
             commands::get_app_status,
         ])
         .run(tauri::generate_context!())

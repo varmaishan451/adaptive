@@ -7,6 +7,7 @@ interface WorkspaceSelectorProps {
   activeSlug: string;
   loading: boolean;
   onSelect: (slug: string) => void;
+  onUpdateWallpaper: (workspaceId: number, path: string | null) => void;
 }
 
 export function WorkspaceSelector({
@@ -14,6 +15,7 @@ export function WorkspaceSelector({
   activeSlug,
   loading,
   onSelect,
+  onUpdateWallpaper,
 }: WorkspaceSelectorProps) {
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -73,6 +75,7 @@ export function WorkspaceSelector({
             isActive={ws.slug === activeSlug}
             isFocused={index === effectiveFocusedIndex}
             onSelect={onSelect}
+            onUpdateWallpaper={onUpdateWallpaper}
             onFocusIndex={() => setFocusedIndex(index)}
           />
         ))}
