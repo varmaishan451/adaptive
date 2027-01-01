@@ -101,6 +101,10 @@ export async function showMainWindow(): Promise<void> {
   return invoke<void>("show_main_window");
 }
 
+export async function quitApp(): Promise<void> {
+  return invoke<void>("quit_app");
+}
+
 export async function getAppStatus(): Promise<AppStatus> {
   return invoke<AppStatus>("get_app_status");
 }

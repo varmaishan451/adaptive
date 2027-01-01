@@ -28,7 +28,10 @@ export function WidgetFrame({
   usePersistWindowPosition(savePosition, workspaceWidgetId > 0);
 
   const handleDragMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.button === 0 && !(e.target as HTMLElement).closest("button, input")) {
+    if (
+      e.button === 0 &&
+      !(e.target as HTMLElement).closest("button, input, select, textarea, a")
+    ) {
       void getCurrentWindow().startDragging();
     }
   };
@@ -38,6 +41,7 @@ export function WidgetFrame({
       <div className="desktop-widget-card interactive-widget-card">
         <div
           className="widget-drag-handle"
+          data-tauri-drag-region
           title="Drag to move widget"
           onMouseDown={handleDragMouseDown}
         >

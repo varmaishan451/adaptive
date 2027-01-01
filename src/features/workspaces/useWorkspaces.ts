@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
 import {
   getActiveWorkspace,
   getAppStatus,
@@ -14,6 +15,7 @@ export function useWorkspaces() {
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const switchSeqRef = useRef<number>(0);
 
   useEffect(() => {
     let mounted = true;
@@ -36,19 +38,29 @@ export function useWorkspaces() {
         }
       });
 
+    const unlistenPromise = listen<number>("adaptive://widgets-synced", (event) => {
+      if (!mounted) return;
+      setStatus((prev) =>
+        prev ? { ...prev, activeWidgetCount: event.payload } : prev,
+      );
+    });
+
     return () => {
       mounted = false;
+      void unlistenPromise.then((unlisten) => unlisten());
     };
   }, []);
 
   const selectWorkspace = useCallback(async (slug: string) => {
+    const seq = ++switchSeqRef.current;
+    setActiveSlug(slug);
     try {
       setError(null);
       const updated = await setActiveWorkspace(slug);
+      if (seq !== switchSeqRef.current) return;
       setActiveSlug(updated.slug);
-      const appStatus = await getAppStatus();
-      setStatus(appStatus);
     } catch (err) {
+      if (seq !== switchSeqRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     }
   }, []);

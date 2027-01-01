@@ -19,9 +19,10 @@ use windows_sys::Win32::System::Registry::{
 };
 use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, GWL_EXSTYLE,
-    HWND_BOTTOM, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+    GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, GWL_EXSTYLE, HWND_BOTTOM, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE,
+    SPI_SETDESKWALLPAPER, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SW_RESTORE,
+    WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
 use crate::models::{
@@ -66,6 +67,23 @@ pub fn apply_workspace_wallpaper(workspace: &Workspace) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Applies the workspace wallpaper on a background OS thread so synchronous
+/// `WM_SETTINGCHANGE` broadcasts never stall the UI or WebView2 event loop.
+pub fn apply_workspace_wallpaper_async(workspace: &Workspace) {
+    let Some(ref raw_path) = workspace.wallpaper_path else {
+        return;
+    };
+    let trimmed = raw_path.trim().to_string();
+    if trimmed.is_empty() || !Path::new(&trimmed).is_file() {
+        return;
+    }
+
+    let ws_clone = workspace.clone();
+    std::thread::spawn(move || {
+        let _ = apply_workspace_wallpaper(&ws_clone);
+    });
 }
 
 /// Reads whether `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\Adaptive` is set.
@@ -204,6 +222,19 @@ pub fn configure_launcher_hwnd(hwnd_raw: isize) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Restores and brings the main Adaptive window to the foreground cleanly.
+pub fn bring_window_to_front(hwnd_raw: isize) {
+    let hwnd = hwnd_raw as HWND;
+    if hwnd.is_null() {
+        return;
+    }
+
+    unsafe {
+        ShowWindow(hwnd, SW_RESTORE);
+        SetForegroundWindow(hwnd);
+    }
 }
 
 /// Polls XInput slots 0..4 for connected Xbox/XInput-compatible controllers.

@@ -1,10 +1,19 @@
 //! Multi-window host for the persistent Adaptive desktop launcher and
 //! per-workspace desktop widget windows.
+//!
+//! Window creation and teardown run on async background tasks (never inside
+//! synchronous IPC handlers) and are serialized with a generation guard so
+//! rapid workspace switching never deadlocks Windows WebView2 or leaks windows.
 
-use tauri::{AppHandle, Manager, Position, PhysicalPosition, WebviewUrl, WebviewWindowBuilder};
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, Position, WebviewUrl, WebviewWindowBuilder};
 
 use crate::models::DesktopWidgetInstance;
 use crate::platform::windows_platform;
+use crate::AppState;
 
 pub const LAUNCHER_LABEL: &str = "launcher";
 pub const WIDGET_LABEL_PREFIX: &str = "widget-";
@@ -31,16 +40,25 @@ fn widget_route_for_manifest(manifest_id: &str, is_builtin: bool) -> Option<&'st
 }
 
 /// Ensures the floating Adaptive launcher icon window matches `show` state.
-pub fn ensure_launcher_window(app: &AppHandle, show: bool, x: i32, y: i32) -> Result<(), String> {
+/// Must be called from an async context / background task (not a sync command).
+pub async fn ensure_launcher_window(
+    app: &AppHandle,
+    show: bool,
+    x: i32,
+    y: i32,
+) -> Result<(), String> {
     if !show {
         if let Some(existing) = app.get_webview_window(LAUNCHER_LABEL) {
-            let _ = existing.close();
+            let _ = existing.destroy();
         }
         return Ok(());
     }
 
     if let Some(existing) = app.get_webview_window(LAUNCHER_LABEL) {
         let _ = existing.show();
+        if let Ok(hwnd) = existing.hwnd() {
+            let _ = windows_platform::configure_launcher_hwnd(hwnd.0 as isize);
+        }
         return Ok(());
     }
 
@@ -58,6 +76,8 @@ pub fn ensure_launcher_window(app: &AppHandle, show: bool, x: i32, y: i32) -> Re
     .skip_taskbar(true)
     .shadow(false)
     .focused(false)
+    .zoom_hotkeys_enabled(false)
+    .disable_drag_drop_handler()
     .build()
     .map_err(|e| format!("Failed to create launcher window: {e}"))?;
 
@@ -68,8 +88,8 @@ pub fn ensure_launcher_window(app: &AppHandle, show: bool, x: i32, y: i32) -> Re
     Ok(())
 }
 
-/// Spawns a single desktop widget window (closing any stale duplicate first).
-pub fn spawn_single_widget_window(
+/// Spawns or shows a single desktop widget window safely.
+pub async fn spawn_single_widget_window(
     app: &AppHandle,
     workspace_slug: &str,
     widget: &DesktopWidgetInstance,
@@ -80,7 +100,15 @@ pub fn spawn_single_widget_window(
 
     let label = format!("{WIDGET_LABEL_PREFIX}{}", widget.workspace_widget_id);
     if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.close();
+        let _ = existing.set_position(Position::Physical(PhysicalPosition::new(
+            widget.pos_x as i32,
+            widget.pos_y as i32,
+        )));
+        let _ = existing.show();
+        if let Ok(hwnd) = existing.hwnd() {
+            let _ = windows_platform::configure_desktop_widget_hwnd(hwnd.0 as isize);
+        }
+        return Ok(true);
     }
 
     let url = format!(
@@ -98,6 +126,8 @@ pub fn spawn_single_widget_window(
         .skip_taskbar(true)
         .shadow(false)
         .focused(false)
+        .zoom_hotkeys_enabled(false)
+        .disable_drag_drop_handler()
         .build()
         .map_err(|e| format!("Failed to create widget window '{label}': {e}"))?;
 
@@ -112,7 +142,7 @@ pub fn spawn_single_widget_window(
 pub fn close_widget_window(app: &AppHandle, workspace_widget_id: i64) {
     let label = format!("{WIDGET_LABEL_PREFIX}{workspace_widget_id}");
     if let Some(win) = app.get_webview_window(&label) {
-        let _ = win.close();
+        let _ = win.destroy();
     }
 }
 
@@ -124,38 +154,104 @@ pub fn reposition_widget_window(app: &AppHandle, workspace_widget_id: i64, x: i6
     }
 }
 
-/// Closes existing widget windows and spawns enabled widgets for the active workspace.
-pub fn sync_workspace_widgets(
+async fn async_sleep(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        std::thread::sleep(Duration::from_millis(ms));
+    })
+    .await;
+}
+
+/// Synchronizes desktop widget windows sequentially without blocking the UI thread.
+/// Superseded switches abort early via `generation` check.
+pub async fn sync_workspace_widgets(
     app: &AppHandle,
     workspace_slug: &str,
     widgets: &[DesktopWidgetInstance],
     show_widgets: bool,
+    generation_counter: &AtomicU64,
+    my_generation: u64,
 ) -> Result<usize, String> {
-    let existing_labels: Vec<String> = app
+    let target_labels: HashSet<String> = if show_widgets {
+        widgets
+            .iter()
+            .filter(|w| widget_route_for_manifest(&w.manifest_id, w.is_builtin).is_some())
+            .map(|w| format!("{WIDGET_LABEL_PREFIX}{}", w.workspace_widget_id))
+            .collect()
+    } else {
+        HashSet::new()
+    };
+
+    let to_close: Vec<String> = app
         .webview_windows()
         .keys()
-        .filter(|label| label.starts_with(WIDGET_LABEL_PREFIX))
+        .filter(|label| label.starts_with(WIDGET_LABEL_PREFIX) && !target_labels.contains(*label))
         .cloned()
         .collect();
 
-    for label in existing_labels {
+    let closed_any = !to_close.is_empty();
+    for label in to_close {
         if let Some(win) = app.get_webview_window(&label) {
-            let _ = win.close();
+            let _ = win.destroy();
         }
     }
 
+    if closed_any {
+        async_sleep(25).await;
+    }
+
+    if generation_counter.load(Ordering::SeqCst) != my_generation {
+        return Ok(0);
+    }
+
     if !show_widgets {
+        let _ = app.emit("adaptive://widgets-synced", 0usize);
         return Ok(0);
     }
 
     let mut spawned = 0usize;
     for widget in widgets {
-        if spawn_single_widget_window(app, workspace_slug, widget)? {
+        if generation_counter.load(Ordering::SeqCst) != my_generation {
+            return Ok(spawned);
+        }
+        if spawn_single_widget_window(app, workspace_slug, widget).await? {
             spawned += 1;
         }
+        // Stagger WebView2 creation slightly to keep dual-core CPUs and message loop fluid.
+        async_sleep(20).await;
     }
 
+    let _ = app.emit("adaptive://widgets-synced", count_active_widget_windows(app));
     Ok(spawned)
+}
+
+/// Schedules an async, serialized widget sync in the background so IPC returns immediately.
+pub fn schedule_widget_sync(
+    app: AppHandle,
+    workspace_slug: String,
+    widgets: Vec<DesktopWidgetInstance>,
+    show_widgets: bool,
+) {
+    let state = app.state::<AppState>();
+    let my_gen = state.switch_generation.fetch_add(1, Ordering::SeqCst) + 1;
+
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        let _guard = state.window_sync_lock.lock().await;
+
+        if state.switch_generation.load(Ordering::SeqCst) != my_gen {
+            return;
+        }
+
+        let _ = sync_workspace_widgets(
+            &app,
+            &workspace_slug,
+            &widgets,
+            show_widgets,
+            &state.switch_generation,
+            my_gen,
+        )
+        .await;
+    });
 }
 
 /// Returns the number of currently open desktop widget windows.

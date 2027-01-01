@@ -26,7 +26,7 @@ pub fn get_active_workspace(state: State<'_, AppState>) -> Result<Workspace, Str
 }
 
 #[tauri::command]
-pub fn set_active_workspace(
+pub async fn set_active_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
     slug: String,
@@ -42,8 +42,8 @@ pub fn set_active_workspace(
         (workspace, widgets, show_widgets)
     };
 
-    windows_platform::apply_workspace_wallpaper(&workspace)?;
-    window_host::sync_workspace_widgets(&app, &workspace.slug, &widgets, show_widgets)?;
+    windows_platform::apply_workspace_wallpaper_async(&workspace);
+    window_host::schedule_widget_sync(app, workspace.slug.clone(), widgets, show_widgets);
 
     Ok(workspace)
 }
@@ -63,7 +63,7 @@ pub fn set_workspace_wallpaper(
     };
 
     if workspace.slug == active_slug {
-        windows_platform::apply_workspace_wallpaper(&workspace)?;
+        windows_platform::apply_workspace_wallpaper_async(&workspace);
     }
 
     Ok(workspace)
@@ -88,7 +88,7 @@ pub fn get_autostart_enabled(state: State<'_, AppState>) -> Result<bool, String>
 }
 
 #[tauri::command]
-pub fn update_setting(
+pub async fn update_setting(
     app: AppHandle,
     state: State<'_, AppState>,
     key: String,
@@ -111,7 +111,7 @@ pub fn update_setting(
                     db::get_enabled_workspace_widgets(&conn, &slug).map_err(|e| e.to_string())?;
                 (slug, widgets)
             };
-            window_host::sync_workspace_widgets(&app, &slug, &widgets, value == "true")?;
+            window_host::schedule_widget_sync(app, slug, widgets, value == "true");
         }
         "show_desktop_switcher" => {
             let (lx, ly) = {
@@ -126,7 +126,7 @@ pub fn update_setting(
                     .unwrap_or(28);
                 (x, y)
             };
-            window_host::ensure_launcher_window(&app, value == "true", lx, ly)?;
+            window_host::ensure_launcher_window(&app, value == "true", lx, ly).await?;
         }
         _ => {}
     }
@@ -158,13 +158,21 @@ pub fn update_launcher_position(
 }
 
 #[tauri::command]
-pub fn show_main_window(app: AppHandle) -> Result<(), String> {
+pub async fn show_main_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
         let _ = win.set_focus();
+        if let Ok(hwnd) = win.hwnd() {
+            windows_platform::bring_window_to_front(hwnd.0 as isize);
+        }
     }
     Ok(())
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 #[tauri::command]
@@ -281,14 +289,14 @@ pub fn update_workspace(
     };
 
     if workspace.slug == active_slug && wallpaper_changed {
-        windows_platform::apply_workspace_wallpaper(&workspace)?;
+        windows_platform::apply_workspace_wallpaper_async(&workspace);
     }
 
     Ok(workspace)
 }
 
 #[tauri::command]
-pub fn delete_workspace(
+pub async fn delete_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
     id: i64,
@@ -310,8 +318,8 @@ pub fn delete_workspace(
     };
 
     if let (Some(slug), Some(ws), Some(widgets)) = (&switched_to, new_active_ws, new_widgets) {
-        windows_platform::apply_workspace_wallpaper(&ws)?;
-        window_host::sync_workspace_widgets(&app, slug, &widgets, show_widgets)?;
+        windows_platform::apply_workspace_wallpaper_async(&ws);
+        window_host::schedule_widget_sync(app, slug.clone(), widgets, show_widgets);
     }
 
     Ok(switched_to)
@@ -333,7 +341,7 @@ pub fn get_workspace_widgets(
 }
 
 #[tauri::command]
-pub fn add_widget_to_workspace(
+pub async fn add_widget_to_workspace(
     app: AppHandle,
     state: State<'_, AppState>,
     workspace_id: i64,
@@ -374,7 +382,8 @@ pub fn add_widget_to_workspace(
     let _ = package_path;
 
     if ws_slug == active_slug && show_widgets {
-        window_host::spawn_single_widget_window(&app, &ws_slug, &instance)?;
+        let _guard = state.window_sync_lock.lock().await;
+        window_host::spawn_single_widget_window(&app, &ws_slug, &instance).await?;
     }
 
     Ok(detail)
@@ -395,7 +404,7 @@ pub fn remove_widget_from_workspace(
 }
 
 #[tauri::command]
-pub fn toggle_widget_visibility(
+pub async fn toggle_widget_visibility(
     app: AppHandle,
     state: State<'_, AppState>,
     workspace_widget_id: i64,
@@ -414,8 +423,9 @@ pub fn toggle_widget_visibility(
     };
 
     if ws_slug == active_slug {
+        let _guard = state.window_sync_lock.lock().await;
         if visible && show_widgets {
-            window_host::spawn_single_widget_window(&app, &ws_slug, &instance)?;
+            window_host::spawn_single_widget_window(&app, &ws_slug, &instance).await?;
         } else {
             window_host::close_widget_window(&app, workspace_widget_id);
         }

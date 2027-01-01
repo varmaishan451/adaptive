@@ -26,7 +26,9 @@ export function AdwidgetHost({
     ])
       .then(([html, cfg]) => {
         if (!mounted) return;
-        setSrcDoc(html);
+        const guardScript =
+          "<script>window.addEventListener('contextmenu',function(e){if(!e.target||!e.target.closest||!e.target.closest('input,textarea'))e.preventDefault();});</script>";
+        setSrcDoc(`${guardScript}${html}`);
         setConfigJson(cfg);
       })
       .catch((err) => {

@@ -3,16 +3,20 @@ pub mod db;
 pub mod models;
 pub mod platform;
 
+use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 
 use rusqlite::Connection;
-use tauri::Manager;
+use tauri::async_runtime::Mutex as AsyncMutex;
+use tauri::{Manager, WindowEvent};
 
 use crate::platform::{window_host, windows_platform};
 
 pub struct AppState {
     pub db: Mutex<Connection>,
     pub db_path: String,
+    pub switch_generation: AtomicU64,
+    pub window_sync_lock: AsyncMutex<()>,
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -60,26 +64,45 @@ pub fn run() {
             app.manage(AppState {
                 db: Mutex::new(conn),
                 db_path: db_file.to_string_lossy().to_string(),
+                switch_generation: AtomicU64::new(0),
+                window_sync_lock: AsyncMutex::new(()),
             });
 
             if let Some(ws) = active_ws {
-                let _ = windows_platform::apply_workspace_wallpaper(&ws);
+                windows_platform::apply_workspace_wallpaper_async(&ws);
             }
-            let app_handle = app.handle();
-            let _ = window_host::ensure_launcher_window(
-                app_handle,
-                show_launcher,
-                launcher_x,
-                launcher_y,
-            );
-            let _ = window_host::sync_workspace_widgets(
-                app_handle,
-                &active_slug,
-                &active_widgets,
-                show_widgets,
-            );
+
+            let app_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let _ = window_host::ensure_launcher_window(
+                    &app_handle,
+                    show_launcher,
+                    launcher_x,
+                    launcher_y,
+                )
+                .await;
+                window_host::schedule_widget_sync(
+                    app_handle,
+                    active_slug,
+                    active_widgets,
+                    show_widgets,
+                );
+            });
 
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if window.label() == "main"
+                && let WindowEvent::CloseRequested { api, .. } = event
+            {
+                let app = window.app_handle();
+                if app.get_webview_window(window_host::LAUNCHER_LABEL).is_some() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else {
+                    app.exit(0);
+                }
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_workspaces,
@@ -92,6 +115,7 @@ pub fn run() {
             commands::update_widget_position,
             commands::update_launcher_position,
             commands::show_main_window,
+            commands::quit_app,
             commands::get_app_status,
             commands::get_widget_config,
             commands::update_widget_config,

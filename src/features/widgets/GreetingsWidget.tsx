@@ -55,7 +55,11 @@ export function GreetingsWidget({
   };
 
   return (
-    <div className="desktop-widget-root" onMouseDown={handleMouseDown}>
+    <div
+      className="desktop-widget-root"
+      data-tauri-drag-region
+      onMouseDown={handleMouseDown}
+    >
       <div className="desktop-widget-card greetings-widget">
         <span className="widget-kicker">
           {workspaceSlug === "development" ? "Dev Mode" : "Adaptive"}

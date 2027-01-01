@@ -5,6 +5,7 @@ import {
   deleteWorkspace,
   getAutostartEnabled,
   getSettings,
+  quitApp,
   updateSetting,
   updateWorkspace,
 } from "../../services/adaptiveApi";
@@ -142,6 +143,13 @@ export function SettingsPanel({
     <section aria-label="Settings" className="utility-view">
       <div className="utility-header">
         <h1 className="utility-title">Settings</h1>
+        <button
+          type="button"
+          className="hairline-btn hairline-btn-danger"
+          onClick={() => void quitApp()}
+        >
+          Quit Adaptive
+        </button>
       </div>
 
       {error && <div className="error-banner">{error}</div>}

@@ -46,7 +46,11 @@ export function ClockWidget({ workspaceWidgetId }: ClockWidgetProps) {
   };
 
   return (
-    <div className="desktop-widget-root" onMouseDown={handleMouseDown}>
+    <div
+      className="desktop-widget-root"
+      data-tauri-drag-region
+      onMouseDown={handleMouseDown}
+    >
       <div className="desktop-widget-card clock-widget">
         <span className="widget-kicker">Time</span>
         <div className="clock-time">{timeStr}</div>
