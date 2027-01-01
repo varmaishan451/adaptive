@@ -7,7 +7,6 @@ interface WorkspaceSelectorProps {
   activeSlug: string;
   loading: boolean;
   onSelect: (slug: string) => void;
-  onUpdateWallpaper: (workspaceId: number, path: string | null) => void;
 }
 
 export function WorkspaceSelector({
@@ -15,7 +14,6 @@ export function WorkspaceSelector({
   activeSlug,
   loading,
   onSelect,
-  onUpdateWallpaper,
 }: WorkspaceSelectorProps) {
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
   const gridRef = useRef<HTMLDivElement | null>(null);
@@ -29,6 +27,17 @@ export function WorkspaceSelector({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (workspaces.length === 0) return;
+
+      if (event.key >= "1" && event.key <= "9") {
+        const idx = Number(event.key) - 1;
+        const target = workspaces[idx];
+        if (target) {
+          event.preventDefault();
+          setFocusedIndex(idx);
+          onSelect(target.slug);
+        }
+        return;
+      }
 
       let nextIndex: number | null = null;
       if (event.key === "ArrowRight" || event.key === "ArrowDown") {
@@ -47,7 +56,7 @@ export function WorkspaceSelector({
       if (nextIndex !== null) {
         event.preventDefault();
         setFocusedIndex(nextIndex);
-        const buttons = gridRef.current?.querySelectorAll<HTMLButtonElement>(".workspace-card");
+        const buttons = gridRef.current?.querySelectorAll<HTMLButtonElement>(".workspace-tile");
         buttons?.[nextIndex]?.focus();
       }
     };
@@ -57,28 +66,32 @@ export function WorkspaceSelector({
   }, [workspaces, effectiveFocusedIndex, onSelect]);
 
   if (loading) {
-    return <p className="card-description">Loading workspaces...</p>;
+    return (
+      <div className="switcher-stage">
+        <div className="switcher-container">
+          <p className="wordmark">Loading workspaces...</p>
+        </div>
+      </div>
+    );
   }
 
   return (
-    <section aria-label="Workspace Selector">
-      <div className="section-heading">
-        <h2>Choose your workspace</h2>
-        <span className="keyboard-hint">Arrow keys to navigate · Enter or click to activate</span>
-      </div>
-
-      <div ref={gridRef} className="workspace-grid">
-        {workspaces.map((ws, index) => (
-          <WorkspaceCard
-            key={ws.id}
-            workspace={ws}
-            isActive={ws.slug === activeSlug}
-            isFocused={index === effectiveFocusedIndex}
-            onSelect={onSelect}
-            onUpdateWallpaper={onUpdateWallpaper}
-            onFocusIndex={() => setFocusedIndex(index)}
-          />
-        ))}
+    <section aria-label="Workspace Selector" className="switcher-stage">
+      <div className="switcher-container">
+        <h1 className="switcher-title">Select workspace</h1>
+        <div ref={gridRef} className="workspace-grid">
+          {workspaces.map((ws, index) => (
+            <WorkspaceCard
+              key={ws.id}
+              workspace={ws}
+              index={index}
+              isActive={ws.slug === activeSlug}
+              isFocused={index === effectiveFocusedIndex}
+              onSelect={onSelect}
+              onFocusIndex={() => setFocusedIndex(index)}
+            />
+          ))}
+        </div>
       </div>
     </section>
   );

@@ -139,187 +139,182 @@ export function SettingsPanel({
   const desktopSwitcher = getValue("show_desktop_switcher", "true");
 
   return (
-    <section aria-label="Settings" className="manager-stack">
-      <div className="section-heading">
-        <h2>Settings</h2>
-        <span className="keyboard-hint">Persisted locally in SQLite &amp; Windows Registry</span>
+    <section aria-label="Settings" className="utility-view">
+      <div className="utility-header">
+        <h1 className="utility-title">Settings</h1>
       </div>
 
       {error && <div className="error-banner">{error}</div>}
 
-      <div className="settings-panel">
-        <div className="setting-row">
-          <div className="setting-info">
-            <h3>Launch Adaptive on Windows startup</h3>
-            <p>Registers Adaptive under HKCU\Software\Microsoft\Windows\CurrentVersion\Run.</p>
+      <div className="utility-section">
+        <h2 className="section-label">System &amp; Desktop</h2>
+        <div className="divider-list">
+          <div className="divider-row">
+            <div className="row-info">
+              <h3>Launch Adaptive on Windows startup</h3>
+              <p>HKCU\Software\Microsoft\Windows\CurrentVersion\Run</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Toggle Windows startup"
+              className={`switch-btn${autostartEnabled ? " is-on" : ""}`}
+              onClick={() =>
+                void toggleSetting("autostart_on_login", autostartEnabled ? "true" : "false")
+              }
+            />
           </div>
-          <button
-            type="button"
-            className={`toggle-btn${autostartEnabled ? " is-on" : ""}`}
-            onClick={() =>
-              void toggleSetting("autostart_on_login", autostartEnabled ? "true" : "false")
-            }
-          >
-            {autostartEnabled ? "Enabled" : "Disabled"}
-          </button>
-        </div>
 
-        <div className="setting-row">
-          <div className="setting-info">
-            <h3>Show desktop widgets</h3>
-            <p>Spawns active workspace widgets directly on the Windows desktop layer.</p>
+          <div className="divider-row">
+            <div className="row-info">
+              <h3>Show desktop widgets</h3>
+              <p>Render active workspace widgets on the Windows desktop layer.</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Toggle desktop widgets"
+              className={`switch-btn${desktopWidgets === "true" ? " is-on" : ""}`}
+              onClick={() => void toggleSetting("show_desktop_widgets", desktopWidgets)}
+            />
           </div>
-          <button
-            type="button"
-            className={`toggle-btn${desktopWidgets === "true" ? " is-on" : ""}`}
-            onClick={() => void toggleSetting("show_desktop_widgets", desktopWidgets)}
-          >
-            {desktopWidgets === "true" ? "Enabled" : "Disabled"}
-          </button>
-        </div>
 
-        <div className="setting-row">
-          <div className="setting-info">
-            <h3>Show Adaptive desktop launcher icon</h3>
-            <p>Keeps a floating draggable Adaptive icon on the desktop to open this selector.</p>
+          <div className="divider-row">
+            <div className="row-info">
+              <h3>Show Adaptive desktop launcher icon</h3>
+              <p>Keep a draggable Adaptive icon on the desktop.</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Toggle desktop launcher icon"
+              className={`switch-btn${desktopSwitcher === "true" ? " is-on" : ""}`}
+              onClick={() => void toggleSetting("show_desktop_switcher", desktopSwitcher)}
+            />
           </div>
-          <button
-            type="button"
-            className={`toggle-btn${desktopSwitcher === "true" ? " is-on" : ""}`}
-            onClick={() => void toggleSetting("show_desktop_switcher", desktopSwitcher)}
-          >
-            {desktopSwitcher === "true" ? "Enabled" : "Disabled"}
-          </button>
         </div>
       </div>
 
-      <div className="section-heading">
-        <h2>Manage Workspaces</h2>
-        <span className="keyboard-hint">Create, customize, or remove workspaces</span>
-      </div>
-
-      <div className="manager-columns">
-        <form className="settings-panel" onSubmit={(e) => void handleSaveWorkspace(e)}>
-          <h3 className="panel-subtitle">
-            {editingId !== null ? "Edit Workspace" : "Create New Workspace"}
-          </h3>
-          <input
-            className="manager-input"
-            placeholder="Workspace name (e.g. Music Production)"
-            value={formName}
-            onChange={(e) => setFormName(e.target.value)}
-          />
-          <div className="manager-form-row">
-            <select
-              aria-label="Workspace icon"
-              className="manager-select"
-              value={formIcon}
-              onChange={(e) => setFormIcon(e.target.value)}
-            >
-              {ICON_OPTIONS.map((ic) => (
-                <option key={ic} value={ic}>
-                  Icon: {ic}
-                </option>
-              ))}
-            </select>
-            <select
-              aria-label="Workspace accent color"
-              className="manager-select"
-              value={formAccent}
-              onChange={(e) => setFormAccent(e.target.value)}
-            >
-              {ACCENT_OPTIONS.map((col) => (
-                <option key={col} value={col}>
-                  Color: {col}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="manager-form-row">
-            <span className="wallpaper-status">
-              {formWallpaper ? formWallpaper.split(/[\\/]/).pop() : "No wallpaper selected"}
-            </span>
-            <div className="wallpaper-actions">
-              <button
-                type="button"
-                className="mini-btn"
-                onClick={() => void handleBrowseWallpaper()}
+      <div className="utility-columns">
+        <form className="utility-section" onSubmit={(e) => void handleSaveWorkspace(e)}>
+          <h2 className="section-label">
+            {editingId !== null ? "Edit Workspace" : "New Workspace"}
+          </h2>
+          <div className="inline-form">
+            <input
+              className="inline-input"
+              placeholder="Workspace name"
+              value={formName}
+              onChange={(e) => setFormName(e.target.value)}
+            />
+            <div className="inline-form-row">
+              <select
+                aria-label="Workspace icon"
+                className="inline-select"
+                value={formIcon}
+                onChange={(e) => setFormIcon(e.target.value)}
               >
-                Pick Wallpaper
-              </button>
-              {formWallpaper && (
+                {ICON_OPTIONS.map((ic) => (
+                  <option key={ic} value={ic}>
+                    Icon: {ic}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Workspace accent color"
+                className="inline-select"
+                value={formAccent}
+                onChange={(e) => setFormAccent(e.target.value)}
+              >
+                {ACCENT_OPTIONS.map((col) => (
+                  <option key={col} value={col}>
+                    Dot: {col}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="inline-form-row">
+              <span className="muted-meta">
+                {formWallpaper ? formWallpaper.split(/[\\/]/).pop() : "No wallpaper"}
+              </span>
+              <div className="row-actions">
                 <button
                   type="button"
-                  className="mini-btn mini-btn-ghost"
-                  onClick={() => setFormWallpaper(null)}
+                  className="hairline-btn"
+                  onClick={() => void handleBrowseWallpaper()}
                 >
-                  Clear
+                  Pick Wallpaper
                 </button>
-              )}
-            </div>
-          </div>
-          <div className="wallpaper-actions">
-            <button type="submit" className="mini-btn mini-btn-accent">
-              {editingId !== null ? "Save Changes" : "Create Workspace"}
-            </button>
-            {editingId !== null && (
-              <button type="button" className="mini-btn mini-btn-ghost" onClick={resetForm}>
-                Cancel
-              </button>
-            )}
-          </div>
-        </form>
-
-        <div className="settings-panel">
-          <h3 className="panel-subtitle">All Workspaces ({workspaces.length})</h3>
-          {workspaces.map((ws) => (
-            <div key={ws.id} className="setting-row">
-              <div className="setting-info">
-                <h3>
-                  {ws.name}{" "}
-                  <span className="status-mono">
-                    {ws.isDefault ? "default" : "custom"}
-                  </span>
-                </h3>
-                <p>
-                  {ws.widgetCount} widgets ·{" "}
-                  {ws.wallpaperPath ? ws.wallpaperPath.split(/[\\/]/).pop() : "No wallpaper"}
-                </p>
-              </div>
-              <div className="wallpaper-actions">
-                <button type="button" className="mini-btn" onClick={() => startEdit(ws)}>
-                  Edit
-                </button>
-                {confirmDeleteId === ws.id ? (
-                  <>
-                    <button
-                      type="button"
-                      className="mini-btn mini-btn-danger"
-                      onClick={() => void handleDeleteWorkspace(ws.id)}
-                    >
-                      Confirm
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-btn mini-btn-ghost"
-                      onClick={() => setConfirmDeleteId(null)}
-                    >
-                      Cancel
-                    </button>
-                  </>
-                ) : (
+                {formWallpaper && (
                   <button
                     type="button"
-                    className="mini-btn mini-btn-danger"
-                    disabled={workspaces.length <= 1}
-                    onClick={() => setConfirmDeleteId(ws.id)}
+                    className="hairline-btn"
+                    onClick={() => setFormWallpaper(null)}
                   >
-                    Delete
+                    Clear
                   </button>
                 )}
               </div>
             </div>
-          ))}
+            <div className="row-actions">
+              <button type="submit" className="hairline-btn hairline-btn-primary">
+                {editingId !== null ? "Save Changes" : "Create Workspace"}
+              </button>
+              {editingId !== null && (
+                <button type="button" className="hairline-btn" onClick={resetForm}>
+                  Cancel
+                </button>
+              )}
+            </div>
+          </div>
+        </form>
+
+        <div className="utility-section">
+          <h2 className="section-label">Workspaces ({workspaces.length})</h2>
+          <div className="divider-list">
+            {workspaces.map((ws) => (
+              <div key={ws.id} className="divider-row">
+                <div className="row-info">
+                  <h3>
+                    {ws.name}{" "}
+                    <span className="muted-meta">{ws.isDefault ? "default" : "custom"}</span>
+                  </h3>
+                  <p>
+                    {ws.wallpaperPath ? ws.wallpaperPath.split(/[\\/]/).pop() : "No wallpaper"}
+                  </p>
+                </div>
+                <div className="row-actions">
+                  <button type="button" className="hairline-btn" onClick={() => startEdit(ws)}>
+                    Edit
+                  </button>
+                  {confirmDeleteId === ws.id ? (
+                    <>
+                      <button
+                        type="button"
+                        className="hairline-btn hairline-btn-danger"
+                        onClick={() => void handleDeleteWorkspace(ws.id)}
+                      >
+                        Confirm
+                      </button>
+                      <button
+                        type="button"
+                        className="hairline-btn"
+                        onClick={() => setConfirmDeleteId(null)}
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      className="hairline-btn hairline-btn-danger"
+                      disabled={workspaces.length <= 1}
+                      onClick={() => setConfirmDeleteId(ws.id)}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     </section>

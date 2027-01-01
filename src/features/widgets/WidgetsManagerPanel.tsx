@@ -160,13 +160,13 @@ export function WidgetsManagerPanel({
   const assignedWidgetIds = new Set(assigned.map((a) => a.widgetId));
 
   return (
-    <section aria-label="Widgets Manager" className="manager-stack">
-      <div className="section-heading">
-        <h2>Widgets Manager</h2>
-        <div className="header-actions">
+    <section aria-label="Widgets Manager" className="utility-view">
+      <div className="utility-header">
+        <h1 className="utility-title">Widgets</h1>
+        <div className="row-actions">
           <select
             aria-label="Target workspace"
-            className="manager-select"
+            className="inline-select"
             value={effectiveWorkspaceId}
             onChange={(e) => setSelectedWorkspaceId(Number(e.target.value))}
           >
@@ -176,16 +176,12 @@ export function WidgetsManagerPanel({
               </option>
             ))}
           </select>
-          <button
-            type="button"
-            className="mini-btn"
-            onClick={() => void handleResetLayout()}
-          >
+          <button type="button" className="hairline-btn" onClick={() => void handleResetLayout()}>
             Reset Layout
           </button>
           <button
             type="button"
-            className="mini-btn mini-btn-accent"
+            className="hairline-btn hairline-btn-primary"
             onClick={() => void handleInstallAdwidget()}
           >
             Install .adwidget
@@ -196,87 +192,94 @@ export function WidgetsManagerPanel({
       {error && <div className="error-banner">{error}</div>}
       {info && <div className="info-banner">{info}</div>}
 
-      <div className="manager-columns">
-        <div className="settings-panel">
-          <h3 className="panel-subtitle">Assigned to Workspace ({assigned.length})</h3>
-          {assigned.length === 0 ? (
-            <p className="card-description">No widgets assigned yet. Add from the catalog.</p>
-          ) : (
-            assigned.map((item) => (
-              <div key={item.workspaceWidgetId} className="setting-row">
-                <div className="setting-info">
-                  <h3>
-                    {item.name}{" "}
-                    <span className="status-mono">
-                      {item.isBuiltin ? "built-in" : `v${item.version}`}
-                    </span>
-                  </h3>
-                  <p>
-                    Position ({item.posX}, {item.posY}) · {item.width}×{item.height}
-                  </p>
-                </div>
-                <div className="wallpaper-actions">
-                  <button
-                    type="button"
-                    className={`toggle-btn${item.visible ? " is-on" : ""}`}
-                    onClick={() => void handleToggleVisible(item)}
-                  >
-                    {item.visible ? "Visible" : "Hidden"}
-                  </button>
-                  <button
-                    type="button"
-                    className="mini-btn mini-btn-danger"
-                    onClick={() => void handleRemove(item.workspaceWidgetId)}
-                  >
-                    Remove
-                  </button>
+      <div className="utility-columns">
+        <div className="utility-section">
+          <h2 className="section-label">Assigned ({assigned.length})</h2>
+          <div className="divider-list">
+            {assigned.length === 0 ? (
+              <div className="divider-row">
+                <div className="row-info">
+                  <p>No widgets assigned yet. Add one from the catalog.</p>
                 </div>
               </div>
-            ))
-          )}
-        </div>
-
-        <div className="settings-panel">
-          <h3 className="panel-subtitle">Widget Catalog ({catalog.length})</h3>
-          {catalog.map((widget) => {
-            const isAssigned = assignedWidgetIds.has(widget.id);
-            const perms = parsePermissions(widget.permissionsJson);
-            return (
-              <div key={widget.id} className="setting-row">
-                <div className="setting-info">
-                  <h3>
-                    {widget.name}{" "}
-                    <span className="status-mono">
-                      {widget.isBuiltin ? "built-in" : `3rd-party · v${widget.version}`}
-                    </span>
-                  </h3>
-                  <p>
-                    {widget.manifestId}
-                    {perms.length > 0 ? ` · Permissions: ${perms.join(", ")}` : ""}
-                  </p>
-                </div>
-                <div className="wallpaper-actions">
-                  <button
-                    type="button"
-                    className="mini-btn"
-                    disabled={isAssigned}
-                    onClick={() => void handleAdd(widget.id)}
-                  >
-                    {isAssigned ? "Added" : "Add"}
-                  </button>
-                  {!widget.isBuiltin && (
+            ) : (
+              assigned.map((item) => (
+                <div key={item.workspaceWidgetId} className="divider-row">
+                  <div className="row-info">
+                    <h3>
+                      {item.name}{" "}
+                      <span className="muted-meta">
+                        {item.isBuiltin ? "built-in" : `v${item.version}`}
+                      </span>
+                    </h3>
+                    <p>
+                      ({item.posX}, {item.posY}) · {item.width}×{item.height}
+                    </p>
+                  </div>
+                  <div className="row-actions">
                     <button
                       type="button"
-                      className="mini-btn mini-btn-danger"
-                      onClick={() => void handleUninstall(widget)}
+                      aria-label={`Toggle ${item.name} visibility`}
+                      className={`switch-btn${item.visible ? " is-on" : ""}`}
+                      onClick={() => void handleToggleVisible(item)}
+                    />
+                    <button
+                      type="button"
+                      className="hairline-btn hairline-btn-danger"
+                      onClick={() => void handleRemove(item.workspaceWidgetId)}
                     >
-                      Uninstall
+                      Remove
                     </button>
-                  )}
+                  </div>
                 </div>
-              </div>
-            );
-          })}
+              ))
+            )}
+          </div>
+        </div>
+
+        <div className="utility-section">
+          <h2 className="section-label">Catalog ({catalog.length})</h2>
+          <div className="divider-list">
+            {catalog.map((widget) => {
+              const isAssigned = assignedWidgetIds.has(widget.id);
+              const perms = parsePermissions(widget.permissionsJson);
+              return (
+                <div key={widget.id} className="divider-row">
+                  <div className="row-info">
+                    <h3>
+                      {widget.name}{" "}
+                      <span className="muted-meta">
+                        {widget.isBuiltin ? "built-in" : `v${widget.version}`}
+                      </span>
+                    </h3>
+                    <p>
+                      {widget.manifestId}
+                      {perms.length > 0 ? ` · ${perms.join(", ")}` : ""}
+                    </p>
+                  </div>
+                  <div className="row-actions">
+                    <button
+                      type="button"
+                      className="hairline-btn"
+                      disabled={isAssigned}
+                      onClick={() => void handleAdd(widget.id)}
+                    >
+                      {isAssigned ? "Added" : "Add"}
+                    </button>
+                    {!widget.isBuiltin && (
+                      <button
+                        type="button"
+                        className="hairline-btn hairline-btn-danger"
+                        onClick={() => void handleUninstall(widget)}
+                      >
+                        Uninstall
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
     </section>
