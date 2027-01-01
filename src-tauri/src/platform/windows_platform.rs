@@ -475,3 +475,37 @@ pub async fn fetch_steam_achievements(
         recent_games,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_wallpaper_handles_missing_and_empty_gracefully() {
+        let mut ws = Workspace {
+            id: 1,
+            name: "Test".into(),
+            slug: "test".into(),
+            icon: "briefcase".into(),
+            wallpaper_path: None,
+            accent_color: "#3b82f6".into(),
+            is_default: false,
+            sort_order: 1,
+            created_at: "".into(),
+            updated_at: "".into(),
+        };
+        assert!(apply_workspace_wallpaper(&ws).is_ok());
+        ws.wallpaper_path = Some("   ".into());
+        assert!(apply_workspace_wallpaper(&ws).is_ok());
+        ws.wallpaper_path = Some("C:\\nonexistent\\adaptive_qa_missing_wallpaper.jpg".into());
+        assert!(apply_workspace_wallpaper(&ws).is_ok());
+    }
+
+    #[test]
+    fn test_steam_scan_and_xinput_controllers_do_not_panic() {
+        let steam = scan_steam_games();
+        assert!(steam.is_ok());
+        let controllers = get_connected_controllers();
+        assert_eq!(controllers.len(), 4);
+    }
+}

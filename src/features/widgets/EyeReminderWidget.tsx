@@ -11,12 +11,16 @@ const DEFAULT_CONFIG: EyeReminderConfig = {
 };
 
 export function EyeReminderWidget({ workspaceWidgetId }: { workspaceWidgetId: number }) {
+  const [secondsLeft, setSecondsLeft] = useState(20 * 60);
+  const [due, setDue] = useState(false);
+
   const { config, saveConfig } = useWidgetConfig<EyeReminderConfig>(
     workspaceWidgetId,
     DEFAULT_CONFIG,
+    (loadedCfg) => {
+      setSecondsLeft(loadedCfg.intervalMinutes * 60);
+    },
   );
-  const [secondsLeft, setSecondsLeft] = useState(20 * 60);
-  const [due, setDue] = useState(false);
 
   useEffect(() => {
     const id = window.setInterval(() => {

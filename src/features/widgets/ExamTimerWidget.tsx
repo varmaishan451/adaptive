@@ -11,13 +11,17 @@ const DEFAULT_CONFIG: ExamTimerConfig = {
 };
 
 export function ExamTimerWidget({ workspaceWidgetId }: { workspaceWidgetId: number }) {
-  const { config, saveConfig } = useWidgetConfig<ExamTimerConfig>(
-    workspaceWidgetId,
-    DEFAULT_CONFIG,
-  );
   const [running, setRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(60 * 60);
   const [timeUp, setTimeUp] = useState(false);
+
+  const { config, saveConfig } = useWidgetConfig<ExamTimerConfig>(
+    workspaceWidgetId,
+    DEFAULT_CONFIG,
+    (loadedCfg) => {
+      setSecondsLeft(loadedCfg.durationMinutes * 60);
+    },
+  );
 
   useEffect(() => {
     if (!running) return;

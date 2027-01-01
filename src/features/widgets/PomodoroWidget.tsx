@@ -33,14 +33,18 @@ function playChime() {
 }
 
 export function PomodoroWidget({ workspaceWidgetId }: { workspaceWidgetId: number }) {
-  const { config, saveConfig } = useWidgetConfig<PomodoroConfig>(
-    workspaceWidgetId,
-    DEFAULT_CONFIG,
-  );
   const [phase, setPhase] = useState<"work" | "break">("work");
   const [running, setRunning] = useState(false);
   const [secondsLeft, setSecondsLeft] = useState(25 * 60);
   const [editing, setEditing] = useState(false);
+
+  const { config, saveConfig } = useWidgetConfig<PomodoroConfig>(
+    workspaceWidgetId,
+    DEFAULT_CONFIG,
+    (loadedCfg) => {
+      setSecondsLeft(loadedCfg.workMinutes * 60);
+    },
+  );
 
   useEffect(() => {
     if (!running) return;

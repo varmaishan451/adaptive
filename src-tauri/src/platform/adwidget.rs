@@ -175,3 +175,93 @@ pub fn read_adwidget_asset(package_dir: &Path, relative_path: &str) -> Result<St
     fs::read_to_string(&canonical_target)
         .map_err(|e| format!("Failed to read widget asset '{trimmed}': {e}"))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use zip::write::SimpleFileOptions;
+    use zip::ZipWriter;
+
+    fn make_zip(name: &str, entries: &[(&str, &str)]) -> PathBuf {
+        let dir = std::env::temp_dir().join("adaptive-qa");
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let file = File::create(&path).unwrap();
+        let mut writer = ZipWriter::new(file);
+        for (entry_name, content) in entries {
+            writer
+                .start_file(*entry_name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(content.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap();
+        path
+    }
+
+    #[test]
+    fn test_valid_adwidget_install_and_asset_read() {
+        let app_data = std::env::temp_dir().join("adaptive-qa").join("appdata-valid");
+        let _ = fs::remove_dir_all(&app_data);
+        let pkg = make_zip(
+            "valid.adwidget",
+            &[
+                (
+                    "manifest.json",
+                    r#"{"id":"com.qa.hello","name":"Hello QA","version":"1.0.0","entry":"index.html","permissions":["context.read"]}"#,
+                ),
+                ("index.html", "<h1>Hello QA</h1>"),
+            ],
+        );
+
+        let extracted = install_adwidget(&app_data, &pkg).unwrap();
+        assert_eq!(extracted.manifest.id, "com.qa.hello");
+        let html = read_adwidget_asset(&extracted.extract_dir, "index.html").unwrap();
+        assert_eq!(html, "<h1>Hello QA</h1>");
+
+        // Traversal in read_adwidget_asset must be rejected
+        assert!(read_adwidget_asset(&extracted.extract_dir, "../adaptive.db").is_err());
+
+        let _ = fs::remove_dir_all(&app_data);
+        let _ = fs::remove_file(&pkg);
+    }
+
+    #[test]
+    fn test_rejects_zip_slip_missing_manifest_and_reserved_id() {
+        let app_data = std::env::temp_dir().join("adaptive-qa").join("appdata-bad");
+        let _ = fs::remove_dir_all(&app_data);
+
+        let zip_slip = make_zip(
+            "zipslip.adwidget",
+            &[
+                (
+                    "manifest.json",
+                    r#"{"id":"com.qa.slip","name":"Slip","version":"1.0.0","entry":"index.html"}"#,
+                ),
+                ("index.html", "ok"),
+                ("../../evil.txt", "pwn"),
+            ],
+        );
+        assert!(install_adwidget(&app_data, &zip_slip).is_err());
+
+        let no_manifest = make_zip("nomanifest.adwidget", &[("index.html", "hi")]);
+        assert!(install_adwidget(&app_data, &no_manifest).is_err());
+
+        let reserved_id = make_zip(
+            "reserved.adwidget",
+            &[
+                (
+                    "manifest.json",
+                    r#"{"id":"adaptive.builtin.fake","name":"Fake","version":"1.0.0","entry":"index.html"}"#,
+                ),
+                ("index.html", "hi"),
+            ],
+        );
+        assert!(install_adwidget(&app_data, &reserved_id).is_err());
+
+        let _ = fs::remove_dir_all(&app_data);
+        let _ = fs::remove_file(&zip_slip);
+        let _ = fs::remove_file(&no_manifest);
+        let _ = fs::remove_file(&reserved_id);
+    }
+}

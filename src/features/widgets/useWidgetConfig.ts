@@ -4,6 +4,7 @@ import { getWidgetConfig, updateWidgetConfig } from "../../services/adaptiveApi"
 export function useWidgetConfig<T extends object>(
   workspaceWidgetId: number,
   fallback: T,
+  onLoaded?: (loadedConfig: T) => void,
 ) {
   const [config, setConfig] = useState<T>(fallback);
   const [loaded, setLoaded] = useState<boolean>(workspaceWidgetId <= 0);
@@ -19,13 +20,19 @@ export function useWidgetConfig<T extends object>(
         if (!mounted) return;
         try {
           const parsed = JSON.parse(raw) as Partial<T>;
-          setConfig({ ...fallback, ...parsed });
+          const merged = { ...fallback, ...parsed };
+          setConfig(merged);
+          onLoaded?.(merged);
         } catch {
           setConfig(fallback);
+          onLoaded?.(fallback);
         }
       })
       .catch(() => {
-        if (mounted) setConfig(fallback);
+        if (mounted) {
+          setConfig(fallback);
+          onLoaded?.(fallback);
+        }
       })
       .finally(() => {
         if (mounted) setLoaded(true);

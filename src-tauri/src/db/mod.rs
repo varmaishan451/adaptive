@@ -527,10 +527,13 @@ pub fn update_widget_config(
     workspace_widget_id: i64,
     config_json: &str,
 ) -> Result<(), DbError> {
-    conn.execute(
+    let updated = conn.execute(
         "UPDATE workspace_widgets SET config_json = ?1 WHERE id = ?2",
         params![config_json, workspace_widget_id],
     )?;
+    if updated == 0 {
+        return Err(DbError::WidgetNotFound(workspace_widget_id.to_string()));
+    }
     Ok(())
 }
 
@@ -1022,4 +1025,104 @@ pub fn delete_adwidget(
     conn.execute("DELETE FROM widgets WHERE id = ?1", params![widget_id])?;
 
     Ok((widget.package_path, affected_ww_ids))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db_path(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join("adaptive-qa");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(name);
+        let _ = std::fs::remove_file(&path);
+        path
+    }
+
+    #[test]
+    fn test_fresh_init_and_idempotency() {
+        let db_path = temp_db_path("test_init_idem.db");
+        {
+            let conn = init_database(&db_path).unwrap();
+            let workspaces = list_workspaces(&conn).unwrap();
+            assert_eq!(workspaces.len(), 4);
+            assert_eq!(workspaces[0].workspace.slug, "productivity");
+            assert_eq!(workspaces[1].workspace.slug, "development");
+            assert_eq!(workspaces[2].workspace.slug, "study");
+            assert_eq!(workspaces[3].workspace.slug, "gaming");
+
+            let catalog = get_widgets_catalog(&conn).unwrap();
+            assert_eq!(catalog.len(), 11);
+
+            set_active_workspace_slug(&conn, "study").unwrap();
+            set_workspace_wallpaper(&conn, workspaces[2].workspace.id, Some("C:\\wall.png".into()))
+                .unwrap();
+        }
+
+        // Re-running init_database must preserve user changes
+        let conn2 = init_database(&db_path).unwrap();
+        assert_eq!(get_active_workspace_slug(&conn2).unwrap(), "study");
+        let study = get_workspace_by_slug(&conn2, "study").unwrap();
+        assert_eq!(study.wallpaper_path.as_deref(), Some("C:\\wall.png"));
+
+        drop(conn2);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn test_workspace_crud_cascade_and_last_workspace_guardrail() {
+        let db_path = temp_db_path("test_crud.db");
+        let conn = init_database(&db_path).unwrap();
+
+        let created = create_workspace(&conn, "Music Prod", "code", "#ec4899", None).unwrap();
+        assert_eq!(created.workspace.slug, "music-prod");
+        assert!(!created.workspace.is_default);
+
+        // Unique slug collision handling
+        let created2 = create_workspace(&conn, "Music Prod", "code", "#ec4899", None).unwrap();
+        assert_eq!(created2.workspace.slug, "music-prod-2");
+
+        // Switch to custom workspace then delete it -> should auto-fallback
+        set_active_workspace_slug(&conn, "music-prod").unwrap();
+        let switched = delete_workspace(&conn, created.workspace.id).unwrap();
+        assert!(switched.is_some());
+        assert_ne!(get_active_workspace_slug(&conn).unwrap(), "music-prod");
+
+        // Delete until only 1 remains -> deleting the last one must fail
+        let all = list_workspaces(&conn).unwrap();
+        for ws in all.iter().skip(1) {
+            delete_workspace(&conn, ws.workspace.id).unwrap();
+        }
+        let last_err = delete_workspace(&conn, all[0].workspace.id);
+        assert!(last_err.is_err());
+
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+    }
+
+    #[test]
+    fn test_widget_config_and_builtin_uninstall_guardrail() {
+        let db_path = temp_db_path("test_widgets.db");
+        let conn = init_database(&db_path).unwrap();
+
+        let catalog = get_widgets_catalog(&conn).unwrap();
+        let builtin = catalog.iter().find(|w| w.is_builtin).unwrap();
+        assert!(delete_adwidget(&conn, builtin.id).is_err());
+
+        let prod = get_workspace_by_slug(&conn, "productivity").unwrap();
+        let details = get_workspace_widgets_detail(&conn, prod.id).unwrap();
+        let first_ww = details[0].workspace_widget_id;
+
+        update_widget_config(&conn, first_ww, r#"{"test":123}"#).unwrap();
+        assert_eq!(
+            get_workspace_widget_config(&conn, first_ww).unwrap(),
+            r#"{"test":123}"#
+        );
+
+        // Invalid workspace_widget_id must return an error
+        assert!(update_widget_config(&conn, 999_999, "{}").is_err());
+
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+    }
 }
