@@ -13,6 +13,15 @@ fn widget_route_for_manifest(manifest_id: &str) -> Option<&'static str> {
     match manifest_id {
         "adaptive.builtin.time" => Some("clock"),
         "adaptive.builtin.greetings" => Some("greetings"),
+        "adaptive.builtin.apps" => Some("apps"),
+        "adaptive.builtin.pomodoro" => Some("pomodoro"),
+        "adaptive.builtin.eye-reminder" => Some("eye_reminder"),
+        "adaptive.builtin.exam-timer" => Some("exam_timer"),
+        "adaptive.builtin.stopwatch" => Some("stopwatch"),
+        "adaptive.builtin.recent-docs" => Some("recent_docs"),
+        "adaptive.builtin.games" => Some("games"),
+        "adaptive.builtin.achievements" => Some("achievements"),
+        "adaptive.builtin.controllers" => Some("controllers"),
         _ => None,
     }
 }

@@ -166,16 +166,10 @@ fn seed_defaults(conn: &Connection) -> Result<(), DbError> {
             let workspace_id = conn.last_insert_rowid();
 
             for (idx, (manifest_id, widget_name)) in ws.widgets.iter().enumerate() {
-                let enabled_flag: i64 =
-                    if *manifest_id == "adaptive.builtin.time" || *manifest_id == "adaptive.builtin.greetings" {
-                        1
-                    } else {
-                        0
-                    };
                 conn.execute(
                     "INSERT OR IGNORE INTO widgets (manifest_id, name, version, is_builtin, package_path, permissions_json, enabled, installed_at)
-                     VALUES (?1, ?2, '0.1.0', 1, NULL, '[]', ?3, ?4)",
-                    params![manifest_id, widget_name, enabled_flag, now],
+                     VALUES (?1, ?2, '0.1.0', 1, NULL, '[]', 1, ?3)",
+                    params![manifest_id, widget_name, now],
                 )?;
 
                 let widget_id: i64 = conn.query_row(
@@ -186,26 +180,86 @@ fn seed_defaults(conn: &Connection) -> Result<(), DbError> {
 
                 let col = (idx as i64) % 2;
                 let row = (idx as i64) / 2;
-                let pos_x = 48 + col * 320;
-                let pos_y = 48 + row * 220;
+                let pos_x = 112 + col * 356;
+                let pos_y = 36 + row * 252;
 
                 conn.execute(
                     "INSERT OR IGNORE INTO workspace_widgets (workspace_id, widget_id, pos_x, pos_y, width, height, visible, config_json)
-                     VALUES (?1, ?2, ?3, ?4, 280, 180, 1, '{}')",
+                     VALUES (?1, ?2, ?3, ?4, 332, 228, 1, '{}')",
                     params![workspace_id, widget_id, pos_x, pos_y],
                 )?;
             }
         }
     }
 
+    // Idempotent Phase 3 migration: enable all built-in widgets and seed default
+    // per-workspace configs & non-overlapping desktop layout once.
     conn.execute(
-        "UPDATE widgets SET enabled = CASE
-            WHEN manifest_id IN ('adaptive.builtin.time', 'adaptive.builtin.greetings') THEN 1
-            ELSE 0
-         END
-         WHERE is_builtin = 1",
+        "UPDATE widgets SET enabled = 1 WHERE is_builtin = 1",
         [],
     )?;
+
+    let phase3_migrated: Option<String> = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'phase3_migrated'",
+            [],
+            |row| row.get(0),
+        )
+        .optional()?;
+
+    if phase3_migrated.as_deref() != Some("true") {
+        let mut ws_stmt = conn.prepare("SELECT id, slug FROM workspaces")?;
+        let ws_rows = ws_stmt
+            .query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+
+        for (ws_id, slug) in ws_rows {
+            let mut ww_stmt = conn.prepare(
+                "SELECT ww.id, w.manifest_id, ww.config_json
+                 FROM workspace_widgets ww
+                 INNER JOIN widgets w ON w.id = ww.widget_id
+                 WHERE ww.workspace_id = ?1
+                 ORDER BY ww.id ASC",
+            )?;
+            let ww_rows = ww_stmt
+                .query_map(params![ws_id], |r| {
+                    Ok((
+                        r.get::<_, i64>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+
+            for (idx, (ww_id, manifest_id, existing_cfg)) in ww_rows.into_iter().enumerate() {
+                let col = (idx as i64) % 2;
+                let row = (idx as i64) / 2;
+                let pos_x = 112 + col * 356;
+                let pos_y = 36 + row * 252;
+
+                conn.execute(
+                    "UPDATE workspace_widgets
+                     SET pos_x = ?1, pos_y = ?2, width = 332, height = 228
+                     WHERE id = ?3",
+                    params![pos_x, pos_y, ww_id],
+                )?;
+
+                if existing_cfg.trim() == "{}" || existing_cfg.trim().is_empty() {
+                    let default_cfg = default_widget_config(&slug, &manifest_id);
+                    conn.execute(
+                        "UPDATE workspace_widgets SET config_json = ?1 WHERE id = ?2",
+                        params![default_cfg, ww_id],
+                    )?;
+                }
+            }
+        }
+
+        conn.execute(
+            "INSERT INTO settings (key, value) VALUES ('phase3_migrated', 'true')
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [],
+        )?;
+    }
 
     conn.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('active_workspace', 'productivity')",
@@ -444,4 +498,54 @@ pub fn update_widget_position(
         params![pos_x, pos_y, workspace_widget_id],
     )?;
     Ok(())
+}
+
+pub fn get_workspace_widget_config(
+    conn: &Connection,
+    workspace_widget_id: i64,
+) -> Result<String, DbError> {
+    let cfg: Option<String> = conn
+        .query_row(
+            "SELECT config_json FROM workspace_widgets WHERE id = ?1",
+            params![workspace_widget_id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(cfg.unwrap_or_else(|| "{}".to_string()))
+}
+
+pub fn update_widget_config(
+    conn: &Connection,
+    workspace_widget_id: i64,
+    config_json: &str,
+) -> Result<(), DbError> {
+    conn.execute(
+        "UPDATE workspace_widgets SET config_json = ?1 WHERE id = ?2",
+        params![config_json, workspace_widget_id],
+    )?;
+    Ok(())
+}
+
+fn default_widget_config(workspace_slug: &str, manifest_id: &str) -> &'static str {
+    match (workspace_slug, manifest_id) {
+        ("productivity", "adaptive.builtin.apps") => {
+            r#"{"shortcuts":[{"id":"outlook","name":"Outlook Web","target":"https://outlook.office.com"},{"id":"calendar","name":"Calendar","target":"https://calendar.google.com"},{"id":"notes","name":"Notepad","target":"notepad.exe"}]}"#
+        }
+        ("development", "adaptive.builtin.apps") => {
+            r#"{"shortcuts":[{"id":"vscode","name":"VS Code","target":"code"},{"id":"idea","name":"IntelliJ IDEA","target":"idea64.exe"},{"id":"antigravity","name":"Antigravity","target":"antigravity"}]}"#
+        }
+        ("study", "adaptive.builtin.apps") => {
+            r#"{"shortcuts":[{"id":"browser","name":"Browser","target":"https://scholar.google.com"},{"id":"pdf","name":"Edge PDF","target":"msedge.exe"}]}"#
+        }
+        (_, "adaptive.builtin.pomodoro") => {
+            r#"{"workMinutes":25,"breakMinutes":5,"completedSessions":0}"#
+        }
+        (_, "adaptive.builtin.eye-reminder") => r#"{"intervalMinutes":20}"#,
+        (_, "adaptive.builtin.exam-timer") => r#"{"durationMinutes":60}"#,
+        (_, "adaptive.builtin.stopwatch") => r#"{"laps":[]}"#,
+        (_, "adaptive.builtin.recent-docs") => r#"{"docs":[]}"#,
+        (_, "adaptive.builtin.games") => r#"{"customGames":[]}"#,
+        (_, "adaptive.builtin.achievements") => r#"{"apiKey":"","steamId":""}"#,
+        _ => "{}",
+    }
 }

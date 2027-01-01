@@ -90,3 +90,41 @@ pub struct AppStatus {
     pub db_path: String,
     pub platform: String,
 }
+
+/// Discovered local Steam game manifest entry.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamGame {
+    pub app_id: String,
+    pub name: String,
+    pub launch_uri: String,
+}
+
+/// XInput controller slot status (Player 1-4).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ControllerStatus {
+    pub index: u32,
+    pub connected: bool,
+    pub packet_number: u32,
+}
+
+/// Per-game Steam achievement summary.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamAchievementGame {
+    pub app_id: u64,
+    pub name: String,
+    pub unlocked: usize,
+    pub total: usize,
+}
+
+/// Aggregate Steam achievement summary for the Gaming widget.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SteamAchievementSummary {
+    pub player_name: String,
+    pub total_unlocked: usize,
+    pub total_achievements: usize,
+    pub recent_games: Vec<SteamAchievementGame>,
+}

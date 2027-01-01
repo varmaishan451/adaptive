@@ -5,22 +5,28 @@
 //! - Current-user startup registration via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`
 //! - Desktop widget window layering (`WS_EX_TOOLWINDOW`, `WS_EX_NOACTIVATE`, `HWND_BOTTOM`)
 
+use std::collections::{BTreeSet, HashMap};
 use std::ffi::OsStr;
+use std::fs;
 use std::os::windows::ffi::OsStrExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use serde::Deserialize;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, HWND};
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
     HKEY, HKEY_CURRENT_USER, KEY_READ, REG_SZ,
 };
+use windows_sys::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, SystemParametersInfoW, GWL_EXSTYLE,
     HWND_BOTTOM, SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_SETDESKWALLPAPER, SWP_FRAMECHANGED,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, WS_EX_APPWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
 };
 
-use crate::models::Workspace;
+use crate::models::{
+    ControllerStatus, SteamAchievementGame, SteamAchievementSummary, SteamGame, Workspace,
+};
 
 const RUN_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 const AUTOSTART_VALUE_NAME: &str = "Adaptive";
@@ -198,4 +204,274 @@ pub fn configure_launcher_hwnd(hwnd_raw: isize) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+/// Polls XInput slots 0..4 for connected Xbox/XInput-compatible controllers.
+pub fn get_connected_controllers() -> Vec<ControllerStatus> {
+    (0..4u32)
+        .map(|index| {
+            let mut state = unsafe { std::mem::zeroed::<XINPUT_STATE>() };
+            let status = unsafe { XInputGetState(index, &mut state) };
+            ControllerStatus {
+                index,
+                connected: status == ERROR_SUCCESS,
+                packet_number: if status == ERROR_SUCCESS {
+                    state.dwPacketNumber
+                } else {
+                    0
+                },
+            }
+        })
+        .collect()
+}
+
+fn extract_vdf_quoted_value(line: &str, key: &str) -> Option<String> {
+    let trimmed = line.trim();
+    let needle = format!("\"{key}\"");
+    let rest = trimmed.strip_prefix(&needle)?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(rest[..end].to_string())
+}
+
+fn read_steam_registry_path() -> Option<PathBuf> {
+    let subkey = to_wide_null("Software\\Valve\\Steam");
+    let value_name = to_wide_null("SteamPath");
+    let mut hkey: HKEY = std::ptr::null_mut();
+
+    let open_status =
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_READ, &mut hkey) };
+    if open_status != ERROR_SUCCESS {
+        return None;
+    }
+
+    let mut buf = vec![0u16; 512];
+    let mut data_len = (buf.len() * std::mem::size_of::<u16>()) as u32;
+    let mut data_type = 0u32;
+    let query_status = unsafe {
+        RegQueryValueExW(
+            hkey,
+            value_name.as_ptr(),
+            std::ptr::null_mut(),
+            &mut data_type,
+            buf.as_mut_ptr() as *mut u8,
+            &mut data_len,
+        )
+    };
+    unsafe { RegCloseKey(hkey) };
+
+    if query_status != ERROR_SUCCESS || data_len < 2 {
+        return None;
+    }
+
+    let u16_len = (data_len as usize / 2).saturating_sub(1);
+    let path_str = String::from_utf16_lossy(&buf[..u16_len]).replace('/', "\\");
+    if path_str.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(path_str))
+    }
+}
+
+/// Scans local Windows Steam library folders (read-only) for installed games.
+pub fn scan_steam_games() -> Result<Vec<SteamGame>, String> {
+    let mut steam_roots = BTreeSet::new();
+    if let Some(reg_path) = read_steam_registry_path() {
+        steam_roots.insert(reg_path);
+    }
+    steam_roots.insert(PathBuf::from(r"C:\Program Files (x86)\Steam"));
+    steam_roots.insert(PathBuf::from(r"C:\Program Files\Steam"));
+
+    let mut library_dirs = BTreeSet::new();
+    for root in steam_roots {
+        if !root.is_dir() {
+            continue;
+        }
+        library_dirs.insert(root.clone());
+
+        let vdf_path = root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(content) = fs::read_to_string(&vdf_path) {
+            for line in content.lines() {
+                if let Some(path_val) = extract_vdf_quoted_value(line, "path") {
+                    let normalized = path_val.replace("\\\\", "\\");
+                    let pb = PathBuf::from(normalized);
+                    if pb.is_dir() {
+                        library_dirs.insert(pb);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut games_by_id: HashMap<String, SteamGame> = HashMap::new();
+    for lib in library_dirs {
+        let steamapps = lib.join("steamapps");
+        let Ok(entries) = fs::read_dir(&steamapps) else {
+            continue;
+        };
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if !file_name.starts_with("appmanifest_") || !file_name.ends_with(".acf") {
+                continue;
+            }
+            let Ok(content) = fs::read_to_string(&path) else {
+                continue;
+            };
+
+            let mut app_id: Option<String> = None;
+            let mut name: Option<String> = None;
+            for line in content.lines() {
+                if app_id.is_none() {
+                    app_id = extract_vdf_quoted_value(line, "appid");
+                }
+                if name.is_none() {
+                    name = extract_vdf_quoted_value(line, "name");
+                }
+            }
+
+            if let (Some(id), Some(game_name)) = (app_id, name) {
+                if game_name == "Steamworks Common Redistributables" {
+                    continue;
+                }
+                games_by_id.entry(id.clone()).or_insert_with(|| SteamGame {
+                    launch_uri: format!("steam://rungameid/{id}"),
+                    app_id: id,
+                    name: game_name,
+                });
+            }
+        }
+    }
+
+    let mut games: Vec<SteamGame> = games_by_id.into_values().collect();
+    games.sort_by_key(|a| a.name.to_lowercase());
+    Ok(games)
+}
+
+#[derive(Deserialize)]
+struct SteamSummaryResponse {
+    response: SteamPlayersWrapper,
+}
+#[derive(Deserialize)]
+struct SteamPlayersWrapper {
+    players: Vec<SteamPlayer>,
+}
+#[derive(Deserialize)]
+struct SteamPlayer {
+    personaname: String,
+}
+#[derive(Deserialize)]
+struct SteamRecentResponse {
+    response: SteamRecentWrapper,
+}
+#[derive(Deserialize)]
+struct SteamRecentWrapper {
+    games: Option<Vec<SteamRecentGame>>,
+}
+#[derive(Deserialize)]
+struct SteamRecentGame {
+    appid: u64,
+    name: String,
+}
+#[derive(Deserialize)]
+struct SteamAchievementsResponse {
+    playerstats: Option<SteamPlayerStats>,
+}
+#[derive(Deserialize)]
+struct SteamPlayerStats {
+    success: bool,
+    achievements: Option<Vec<SteamAchievementEntry>>,
+}
+#[derive(Deserialize)]
+struct SteamAchievementEntry {
+    achieved: u8,
+}
+
+/// Fetches Steam achievement summary for recently played games using Steam Web API.
+pub async fn fetch_steam_achievements(
+    api_key: &str,
+    steam_id: &str,
+) -> Result<SteamAchievementSummary, String> {
+    let key = api_key.trim();
+    let id = steam_id.trim();
+    if key.is_empty() || id.is_empty() {
+        return Err("Steam API key and SteamID64 are required.".to_string());
+    }
+
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(8))
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let summary_url = format!(
+        "https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key={key}&steamids={id}"
+    );
+    let summary_res: SteamSummaryResponse = client
+        .get(&summary_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to reach Steam Web API: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Invalid Steam profile response: {e}"))?;
+
+    let player_name = summary_res
+        .response
+        .players
+        .first()
+        .map(|p| p.personaname.clone())
+        .ok_or_else(|| "Steam profile not found for the provided SteamID64.".to_string())?;
+
+    let recent_url = format!(
+        "https://api.steampowered.com/IPlayerService/GetRecentlyPlayedGames/v1/?key={key}&steamid={id}&count=4"
+    );
+    let recent_res: SteamRecentResponse = client
+        .get(&recent_url)
+        .send()
+        .await
+        .map_err(|e| format!("Failed to fetch recent games: {e}"))?
+        .json()
+        .await
+        .map_err(|e| format!("Invalid recent games response: {e}"))?;
+
+    let games = recent_res.response.games.unwrap_or_default();
+    let mut recent_games = Vec::new();
+    let mut total_unlocked = 0usize;
+    let mut total_achievements = 0usize;
+
+    for g in games {
+        let ach_url = format!(
+            "https://api.steampowered.com/ISteamUserStats/GetPlayerAchievements/v1/?appid={}&key={key}&steamid={id}",
+            g.appid
+        );
+        if let Ok(resp) = client.get(&ach_url).send().await
+            && let Ok(parsed) = resp.json::<SteamAchievementsResponse>().await
+            && let Some(stats) = parsed.playerstats
+            && stats.success
+        {
+            let list = stats.achievements.unwrap_or_default();
+            let total = list.len();
+            let unlocked = list.iter().filter(|a| a.achieved == 1).count();
+            if total > 0 {
+                total_unlocked += unlocked;
+                total_achievements += total;
+                recent_games.push(SteamAchievementGame {
+                    app_id: g.appid,
+                    name: g.name,
+                    unlocked,
+                    total,
+                });
+            }
+        }
+    }
+
+    Ok(SteamAchievementSummary {
+        player_name,
+        total_unlocked,
+        total_achievements,
+        recent_games,
+    })
 }

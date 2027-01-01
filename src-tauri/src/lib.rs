@@ -93,6 +93,12 @@ pub fn run() {
             commands::update_launcher_position,
             commands::show_main_window,
             commands::get_app_status,
+            commands::get_widget_config,
+            commands::update_widget_config,
+            commands::launch_target,
+            commands::scan_steam_games,
+            commands::get_connected_controllers,
+            commands::fetch_steam_achievements,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Adaptive");

@@ -1,7 +1,13 @@
+use std::path::Path;
+use std::process::Command;
+
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 
 use crate::db;
-use crate::models::{AppStatus, Setting, Workspace};
+use crate::models::{
+    AppStatus, ControllerStatus, Setting, SteamAchievementSummary, SteamGame, Workspace,
+};
 use crate::platform::{window_host, windows_platform};
 use crate::AppState;
 
@@ -173,4 +179,71 @@ pub fn get_app_status(app: AppHandle, state: State<'_, AppState>) -> Result<AppS
         db_path: state.db_path.clone(),
         platform: "windows".to_string(),
     })
+}
+
+#[tauri::command]
+pub fn get_widget_config(
+    state: State<'_, AppState>,
+    workspace_widget_id: i64,
+) -> Result<String, String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    db::get_workspace_widget_config(&conn, workspace_widget_id).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn update_widget_config(
+    state: State<'_, AppState>,
+    workspace_widget_id: i64,
+    config_json: String,
+) -> Result<(), String> {
+    let conn = state.db.lock().map_err(|e| e.to_string())?;
+    db::update_widget_config(&conn, workspace_widget_id, &config_json).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn launch_target(app: AppHandle, target: String) -> Result<(), String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("Target path or URL is empty.".to_string());
+    }
+
+    if trimmed.starts_with("http://")
+        || trimmed.starts_with("https://")
+        || trimmed.starts_with("steam://")
+    {
+        return app
+            .opener()
+            .open_url(trimmed, None::<&str>)
+            .map_err(|e| format!("Failed to open URL '{trimmed}': {e}"));
+    }
+
+    if Path::new(trimmed).exists() {
+        return app
+            .opener()
+            .open_path(trimmed, None::<&str>)
+            .map_err(|e| format!("Failed to open '{trimmed}': {e}"));
+    }
+
+    Command::new(trimmed)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to launch '{trimmed}': {e}"))
+}
+
+#[tauri::command]
+pub fn scan_steam_games() -> Result<Vec<SteamGame>, String> {
+    windows_platform::scan_steam_games()
+}
+
+#[tauri::command]
+pub fn get_connected_controllers() -> Vec<ControllerStatus> {
+    windows_platform::get_connected_controllers()
+}
+
+#[tauri::command]
+pub async fn fetch_steam_achievements(
+    api_key: String,
+    steam_id: String,
+) -> Result<SteamAchievementSummary, String> {
+    windows_platform::fetch_steam_achievements(&api_key, &steam_id).await
 }

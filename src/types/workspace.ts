@@ -29,3 +29,29 @@ export interface AppStatus {
   dbPath: string;
   platform: string;
 }
+
+export interface SteamGame {
+  appId: string;
+  name: string;
+  launchUri: string;
+}
+
+export interface ControllerStatus {
+  index: number;
+  connected: boolean;
+  packetNumber: number;
+}
+
+export interface SteamAchievementGame {
+  appId: number;
+  name: string;
+  unlocked: number;
+  total: number;
+}
+
+export interface SteamAchievementSummary {
+  playerName: string;
+  totalUnlocked: number;
+  totalAchievements: number;
+  recentGames: SteamAchievementGame[];
+}
